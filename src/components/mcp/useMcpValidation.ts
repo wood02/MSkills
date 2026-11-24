@@ -68,15 +68,37 @@ export function useMcpValidation() {
       try {
         const obj = JSON.parse(value);
         if (obj && typeof obj === "object") {
+          let target: Record<string, unknown> = obj as Record<string, unknown>;
           if (Object.prototype.hasOwnProperty.call(obj, "mcpServers")) {
-            return t("mcp.error.singleServerObjectRequired");
+            const topKeys = Object.keys(obj);
+            const mcpServers = (obj as Record<string, unknown>).mcpServers;
+            const isValidMap =
+              Boolean(mcpServers) &&
+              typeof mcpServers === "object" &&
+              !Array.isArray(mcpServers);
+            const serverEntries = isValidMap
+              ? Object.entries(mcpServers as Record<string, unknown>)
+              : [];
+            if (
+              topKeys.length !== 1 ||
+              serverEntries.length !== 1 ||
+              !serverEntries[0][1] ||
+              typeof serverEntries[0][1] !== "object" ||
+              Array.isArray(serverEntries[0][1])
+            ) {
+              return t("mcp.error.singleServerObjectRequired");
+            }
+            target = serverEntries[0][1] as Record<string, unknown>;
           }
 
-          const typ = (obj as any)?.type;
-          if (typ === "stdio" && !(obj as any)?.command?.trim()) {
+          const typ = (target as any)?.type;
+          if (typ === "stdio" && !(target as any)?.command?.trim()) {
             return t("mcp.error.commandRequired");
           }
-          if ((typ === "http" || typ === "sse") && !(obj as any)?.url?.trim()) {
+          if (
+            (typ === "http" || typ === "sse") &&
+            !(target as any)?.url?.trim()
+          ) {
             return t("mcp.wizard.urlRequired");
           }
         }

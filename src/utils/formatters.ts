@@ -13,11 +13,16 @@ export function formatJSON(value: string): string {
   return JSON.stringify(parsed, null, 2);
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 /**
  * 智能解析 MCP JSON 配置
- * 支持两种格式：
+ * 支持三种格式：
  * 1. 纯配置对象：{ "command": "npx", "args": [...], ... }
  * 2. 带键名包装：  "server-name": { "command": "npx", ... }  或  { "server-name": {...} }
+ * 3. mcpServers 包装：{ "mcpServers": { "server-name": { "command": "npx", ... } } }（仅单个服务器）
  *
  * @param jsonText - JSON 字符串
  * @returns { id?: string, config: object, formattedConfig: string }
@@ -40,21 +45,42 @@ export function parseSmartMcpJson(jsonText: string): {
 
   const parsed = JSON.parse(trimmed);
 
-  // 如果是单键对象且值是对象，提取键名和配置
-  const keys = Object.keys(parsed);
-  if (
-    keys.length === 1 &&
-    parsed[keys[0]] &&
-    typeof parsed[keys[0]] === "object" &&
-    !Array.isArray(parsed[keys[0]])
-  ) {
-    const id = keys[0];
-    const config = parsed[id];
-    return {
-      id,
-      config,
-      formattedConfig: JSON.stringify(config, null, 2),
-    };
+  if (isPlainRecord(parsed)) {
+    const keys = Object.keys(parsed);
+
+    if (Object.prototype.hasOwnProperty.call(parsed, "mcpServers")) {
+      const mcpServers = parsed.mcpServers;
+      if (keys.length === 1 && isPlainRecord(mcpServers)) {
+        const serverKeys = Object.keys(mcpServers);
+        if (
+          serverKeys.length === 1 &&
+          isPlainRecord(mcpServers[serverKeys[0]])
+        ) {
+          const id = serverKeys[0];
+          const config = mcpServers[id];
+          return {
+            id,
+            config,
+            formattedConfig: JSON.stringify(config, null, 2),
+          };
+        }
+      }
+      return {
+        config: parsed,
+        formattedConfig: JSON.stringify(parsed, null, 2),
+      };
+    }
+
+    // 如果是单键对象且值是对象，提取键名和配置
+    if (keys.length === 1 && isPlainRecord(parsed[keys[0]])) {
+      const id = keys[0];
+      const config = parsed[id];
+      return {
+        id,
+        config,
+        formattedConfig: JSON.stringify(config, null, 2),
+      };
+    }
   }
 
   // 否则直接使用

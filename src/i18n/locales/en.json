@@ -2216,7 +2216,7 @@
       "jsonInvalid": "Invalid JSON format",
       "tomlInvalid": "Invalid TOML format",
       "commandRequired": "Please enter command",
-      "singleServerObjectRequired": "Please paste a single MCP server object (do not include top-level mcpServers)",
+      "singleServerObjectRequired": "Please paste a single MCP server object (or mcpServers with only one server)",
       "saveFailed": "Save failed",
       "deleteFailed": "Delete failed"
     },

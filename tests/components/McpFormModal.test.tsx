@@ -571,4 +571,184 @@ type = "stdio"
     });
     expect(screen.getByText("mcp.health.staleResultHint")).toBeInTheDocument();
   });
+
+  it("新增时仅显示并默认勾选 visibleApps 允许的应用", async () => {
+    const { onSave } = renderForm({
+      visibleApps: {
+        claude: false,
+        "claude-desktop": true,
+        codex: true,
+        gemini: false,
+        antigravity: true,
+        grokbuild: false,
+        opencode: false,
+        openclaw: false,
+        hermes: false,
+        pi: false,
+        mcode: false,
+        dsh: true,
+      },
+    });
+
+    expect(
+      screen.getByLabelText("mcp.unifiedPanel.apps.claude"),
+    ).toBeChecked();
+    expect(screen.getByLabelText("mcp.unifiedPanel.apps.codex")).toBeChecked();
+    expect(
+      screen.getByLabelText("mcp.unifiedPanel.apps.antigravity"),
+    ).not.toBeChecked();
+    expect(
+      screen.getByLabelText("mcp.unifiedPanel.apps.dsh"),
+    ).not.toBeChecked();
+    expect(
+      screen.queryByLabelText("mcp.unifiedPanel.apps.gemini"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("mcp.unifiedPanel.apps.grokbuild"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("mcp.form.titlePlaceholder"), {
+      target: { value: "filtered-mcp" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("mcp.form.jsonPlaceholder"), {
+      target: { value: '{"command":"npx","args":["-y","@dbx-app/mcp-server"]}' },
+    });
+
+    fireEvent.click(screen.getByText("common.add"));
+
+    await waitFor(() => expect(upsertMock).toHaveBeenCalledTimes(1));
+    const [entry] = upsertMock.mock.calls.at(-1) ?? [];
+    expect(entry.apps).toEqual({
+      claude: true,
+      codex: true,
+      gemini: false,
+      antigravity: false,
+      grokbuild: false,
+      opencode: false,
+      openclaw: false,
+      hermes: false,
+      mcode: false,
+      dsh: false,
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("编辑时即使 visibleApps 隐藏了某应用，已启用的应用仍可见", () => {
+    const initialData: McpServer = {
+      id: "existing-hidden",
+      name: "Existing Hidden",
+      server: { type: "stdio", command: "node" },
+      apps: {
+        claude: true,
+        codex: false,
+        gemini: true,
+      },
+    } as McpServer;
+
+    renderForm({
+      editingId: "existing-hidden",
+      initialData,
+      visibleApps: {
+        claude: true,
+        "claude-desktop": false,
+        codex: true,
+        gemini: false,
+        antigravity: false,
+        grokbuild: false,
+        opencode: false,
+        openclaw: false,
+        hermes: false,
+        pi: false,
+        mcode: false,
+        dsh: false,
+      },
+    });
+
+    expect(
+      screen.getByLabelText("mcp.unifiedPanel.apps.claude"),
+    ).toBeChecked();
+    expect(
+      screen.getByLabelText("mcp.unifiedPanel.apps.codex"),
+    ).not.toBeChecked();
+    expect(
+      screen.getByLabelText("mcp.unifiedPanel.apps.gemini"),
+    ).toBeChecked();
+    expect(
+      screen.queryByLabelText("mcp.unifiedPanel.apps.grokbuild"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("支持识别包含单个服务器的 mcpServers JSON 配置", async () => {
+    const { onSave } = renderForm();
+
+    const mcpServersJson = JSON.stringify(
+      {
+        mcpServers: {
+          dbx: {
+            command: "npx",
+            args: ["-y", "@dbx-app/mcp-server"],
+          },
+        },
+      },
+      null,
+      2,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("mcp.form.jsonPlaceholder"), {
+      target: { value: mcpServersJson },
+    });
+
+    const idInput = screen.getByPlaceholderText(
+      "mcp.form.titlePlaceholder",
+    ) as HTMLInputElement;
+    const nameInput = screen.getByPlaceholderText(
+      "mcp.form.namePlaceholder",
+    ) as HTMLInputElement;
+    await waitFor(() => expect(idInput.value).toBe("dbx"));
+    expect(nameInput.value).toBe("dbx");
+    expect(
+      screen.queryByText("mcp.error.singleServerObjectRequired"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^common\.format/ }));
+    expect(
+      screen.queryByText("mcp.error.singleServerObjectRequired"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("common.add"));
+
+    await waitFor(() => expect(upsertMock).toHaveBeenCalledTimes(1));
+    const [entry] = upsertMock.mock.calls.at(-1) ?? [];
+    expect(entry.id).toBe("dbx");
+    expect(entry.name).toBe("dbx");
+    expect(entry.server).toEqual({
+      command: "npx",
+      args: ["-y", "@dbx-app/mcp-server"],
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("拒绝包含多个服务器的 mcpServers JSON 配置", async () => {
+    renderForm();
+
+    fireEvent.change(screen.getByPlaceholderText("mcp.form.jsonPlaceholder"), {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            first: { command: "npx" },
+            second: { command: "uvx" },
+          },
+        }),
+      },
+    });
+
+    expect(
+      screen.getByText("mcp.error.singleServerObjectRequired"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("common.add"));
+
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
+    expect(upsertMock).not.toHaveBeenCalled();
+  });
 });

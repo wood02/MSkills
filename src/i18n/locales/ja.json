@@ -2216,7 +2216,7 @@
       "jsonInvalid": "JSON 形式が無効です",
       "tomlInvalid": "TOML 形式が無効です",
       "commandRequired": "コマンドを入力してください",
-      "singleServerObjectRequired": "単一の MCP サーバーオブジェクトを貼り付けてください（トップレベルの mcpServers は不要）",
+      "singleServerObjectRequired": "単一の MCP サーバー設定を貼り付けてください（mcpServers を含む場合は 1 つのみ指定してください）",
       "saveFailed": "保存に失敗しました",
       "deleteFailed": "削除に失敗しました"
     },
