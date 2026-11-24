@@ -19,6 +19,7 @@ pub fn get_basic_config_status() -> Result<ConfigStatus, AppError> {
     })
 }
 
+#[allow(clippy::needless_return)]
 fn current_config_library_path() -> Result<PathBuf, AppError> {
     #[cfg(target_os = "macos")]
     {

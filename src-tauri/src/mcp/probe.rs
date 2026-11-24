@@ -237,6 +237,7 @@ fn sanitize_text(raw: &str, spec: &Value, secrets: &[String]) -> String {
     truncate_utf8(text.trim(), MAX_ERROR_DETAIL_BYTES)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_failure_result(
     transport: McpTransportKind,
     started: Instant,
