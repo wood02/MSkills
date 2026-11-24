@@ -4,10 +4,11 @@
 //! 启用状态改成与组内一致（组里有的开、没有的关），不动供应商 / MCP / Prompt，
 //! 也与项目 Profile 互不相关。
 
+use std::collections::HashSet;
+
 use crate::app_config::AppType;
 use crate::database::SkillGroup;
 use crate::error::AppError;
-use crate::services::profile::ProfileService;
 use crate::services::skill::{skill_state_write_guard, SkillService};
 use crate::store::AppState;
 
@@ -81,7 +82,7 @@ impl SkillGroupService {
         let group = Self::get(state, id)?;
         let ids = decode_ids(&group.skills)?;
         let mut warnings = Vec::new();
-        ProfileService::apply_skill_slot_locked(state, app, &ids, &mut warnings, Some(id))?;
+        apply_skill_slot_locked(state, app, &ids, &mut warnings, Some(id))?;
         Ok(warnings)
     }
 
@@ -91,6 +92,75 @@ impl SkillGroupService {
             .get_skill_group(id)?
             .ok_or_else(|| AppError::InvalidInput(format!("Skill group not found: {id}")))
     }
+}
+
+fn plan_toggles(
+    current: &[(String, bool)],
+    target_ids: &[String],
+) -> (Vec<(String, bool)>, Vec<String>) {
+    let existing: HashSet<&str> = current.iter().map(|(id, _)| id.as_str()).collect();
+    let target: HashSet<&str> = target_ids.iter().map(|s| s.as_str()).collect();
+
+    let toggles = current
+        .iter()
+        .filter(|(id, enabled)| target.contains(id.as_str()) != *enabled)
+        .map(|(id, enabled)| (id.clone(), !enabled))
+        .collect();
+
+    let dangling = target_ids
+        .iter()
+        .filter(|id| !existing.contains(id.as_str()))
+        .cloned()
+        .collect();
+
+    (toggles, dangling)
+}
+
+#[cfg(test)]
+pub(crate) fn apply_skill_slot(
+    state: &AppState,
+    app: &AppType,
+    target_ids: &[String],
+    warnings: &mut Vec<String>,
+) -> Result<(), AppError> {
+    let _guard = skill_state_write_guard();
+    apply_skill_slot_locked(state, app, target_ids, warnings, None)
+}
+
+pub(crate) fn apply_skill_slot_locked(
+    state: &AppState,
+    app: &AppType,
+    target_ids: &[String],
+    warnings: &mut Vec<String>,
+    group_id: Option<&str>,
+) -> Result<(), AppError> {
+    let app_str = app.as_str();
+    let skills =
+        SkillService::get_all_installed(&state.db).map_err(|e| AppError::Config(e.to_string()))?;
+    let current: Vec<(String, bool)> = skills
+        .iter()
+        .map(|s| (s.id.clone(), s.apps.is_enabled_for(app)))
+        .collect();
+    let (toggles, dangling) = plan_toggles(&current, target_ids);
+    for id in dangling {
+        warnings.push(format!(
+            "[{app_str}] skill '{id}' no longer exists, skipped"
+        ));
+    }
+    state.db.set_current_skill_group_id(app_str, None)?;
+    let mut failed = false;
+    for (id, enabled) in toggles {
+        if let Err(e) = SkillService::toggle_app_locked(&state.db, &id, app, enabled) {
+            failed = true;
+            warnings.push(format!(
+                "[{app_str}] toggle skill '{id}' -> {enabled} failed: {e}"
+            ));
+        }
+    }
+    if !failed {
+        state.db.set_current_skill_group_id(app_str, group_id)?;
+    }
+    Ok(())
 }
 
 pub fn decode_ids(raw: &str) -> Result<Vec<String>, AppError> {

@@ -152,10 +152,10 @@ export const RtkDashboard: React.FC<RtkDashboardProps> = ({ onBack }) => {
                 onClick={onBack}
                 className="hover:text-foreground transition-colors cursor-pointer"
               >
-                提示词
+                Rules
               </button>
             ) : (
-              <span>提示词</span>
+              <span>Rules</span>
             )}
             <span>/</span>
             <span className="text-foreground font-medium">RTK</span>

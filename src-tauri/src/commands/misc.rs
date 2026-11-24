@@ -1,15 +1,12 @@
 #![allow(non_snake_case)]
 
-use crate::app_config::AppType;
 use crate::init_status::{InitErrorPayload, SkillsMigrationPayload};
-use crate::services::ProviderService;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str::FromStr;
 use tauri::AppHandle;
-use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(target_os = "windows")]
@@ -760,7 +757,7 @@ async fn get_single_tool_version_impl(
     let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
 
     // 使用全局 HTTP 客户端（已包含代理配置）
-    let client = crate::proxy::http_client::get();
+    let client = crate::http_client::get();
 
     // 1. 获取本地版本
     let probe = if let Some(distro) = wsl_distro.as_deref() {
@@ -1263,78 +1260,12 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 }
 
 /// 获取用户默认 shell 的完整路径；异常或被污染的 SHELL 回退到平台默认值。
-#[cfg_attr(windows, allow(dead_code))]
+#[allow(dead_code)]
 fn get_user_shell() -> String {
     std::env::var("SHELL")
         .ok()
         .filter(|shell| valid_user_shell_path(shell))
         .unwrap_or_else(|| fallback_user_shell().to_string())
-}
-
-/// 构建 exec 行：引号保护 shell 路径，交还用户 shell 让其按默认规则加载 rc 配置。
-#[cfg_attr(windows, allow(dead_code))]
-fn build_exec_line(shell: &str, cwd: Option<&Path>) -> String {
-    let quoted_shell = shell_single_quote(shell);
-
-    match shell.rsplit('/').next().unwrap_or(shell) {
-        "zsh" => cwd
-            .map(|dir| {
-                let command = format!(
-                    "cd {} || exit 1; exec {} -i",
-                    shell_single_quote(&dir.to_string_lossy()),
-                    quoted_shell
-                );
-                format!("exec {} -lc {}", quoted_shell, shell_single_quote(&command))
-            })
-            .unwrap_or_else(|| format!("exec {quoted_shell} -l")),
-        _ => format!("exec {quoted_shell}"),
-    }
-}
-
-/// 构建 provider 命令行：通过用户 shell 的交互模式执行，确保 GUI 启动的终端也加载用户 PATH。
-#[cfg_attr(windows, allow(dead_code))]
-fn build_provider_command_line(shell: &str, config_path: &str, cwd: Option<&Path>) -> String {
-    let claude_command = format!("claude --settings {}", shell_single_quote(config_path));
-    let command = cwd
-        .map(|dir| {
-            format!(
-                "cd {} && {}",
-                shell_single_quote(&dir.to_string_lossy()),
-                claude_command
-            )
-        })
-        .unwrap_or(claude_command);
-
-    format!(
-        "{} {} {}",
-        shell_single_quote(shell),
-        provider_command_flag_for_shell(shell),
-        shell_single_quote(&command)
-    )
-}
-
-#[cfg_attr(windows, allow(dead_code))]
-fn provider_command_flag_for_shell(shell: &str) -> &'static str {
-    match shell.rsplit('/').next().unwrap_or(shell) {
-        "dash" | "sh" => "-c",
-        "zsh" => "-lic",
-        _ => "-ic",
-    }
-}
-
-#[cfg_attr(windows, allow(dead_code))]
-fn build_final_shell_cd_command(shell: &str, cwd: Option<&Path>) -> String {
-    if matches!(shell.rsplit('/').next().unwrap_or(shell), "zsh") {
-        return String::new();
-    }
-
-    cwd.map(|dir| {
-        format!(
-            "cd {} || exit 1\n",
-            shell_single_quote(&dir.to_string_lossy())
-        )
-    })
-    .unwrap_or_default()
 }
 
 #[cfg(target_os = "windows")]
@@ -1713,13 +1644,21 @@ fn effective_path_string() -> String {
 /// Windows this is derived from `effective_path_string`; on other platforms the
 /// raw process value is returned unchanged (zero behaviour change).
 #[cfg(target_os = "windows")]
-fn effective_path_os() -> Option<std::ffi::OsString> {
+pub(crate) fn effective_path_os() -> Option<std::ffi::OsString> {
     Some(std::ffi::OsString::from(effective_path_string()))
 }
 
 #[cfg(not(target_os = "windows"))]
-fn effective_path_os() -> Option<std::ffi::OsString> {
-    std::env::var_os("PATH")
+pub(crate) fn effective_path_os() -> Option<std::ffi::OsString> {
+    static LOGIN_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let login = LOGIN_PATH.get_or_init(login_shell_path);
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    match login.as_deref() {
+        Some(p) if !p.is_empty() => {
+            Some(std::ffi::OsString::from(merge_path_segments(p, &inherited)))
+        }
+        _ => std::env::var_os("PATH"),
+    }
 }
 
 /// Prepend a candidate directory without converting the existing PATH to
@@ -2363,7 +2302,7 @@ fn windows_path_lookup_command(
 
     // Use the system copy explicitly so a project-local `where.exe` cannot
     // hijack the passive lookup before the PATH-only pattern is evaluated.
-    let where_exe = PathBuf::from(
+    let where_exe = std::path::PathBuf::from(
         std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
     )
     .join("System32")
@@ -3100,42 +3039,6 @@ fn default_install(installs: &[ToolInstallation]) -> Option<&ToolInstallation> {
     })
 }
 
-fn locate_default_tool(
-    tool: &str,
-    deadline: Option<CommandDeadline>,
-) -> Result<std::path::PathBuf, String> {
-    let path_default = resolve_path_default(tool, deadline)?;
-
-    let mut seen = std::collections::HashSet::new();
-    let mut candidates = Vec::new();
-    for dir in build_tool_search_paths(tool) {
-        for candidate in tool_executable_candidates(tool, &dir) {
-            if !candidate.exists() {
-                continue;
-            }
-            let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
-            if path_default.as_ref() == Some(&real) {
-                return Ok(candidate);
-            }
-            if seen.insert(real) {
-                candidates.push(candidate);
-            }
-        }
-    }
-
-    if let Some(path) = path_default {
-        return Ok(path);
-    }
-
-    match candidates.as_slice() {
-        [only] => Ok(only.clone()),
-        [] => Err(format!("{tool} is not installed")),
-        _ => Err(format!(
-            "{tool} is installed but its default installation is ambiguous"
-        )),
-    }
-}
-
 #[derive(Clone, Copy)]
 struct CommandDeadline {
     expires_at: std::time::Instant,
@@ -3302,278 +3205,6 @@ fn wait_child_output(
         stdout,
         stderr,
     })
-}
-
-fn apply_extra_env(cmd: &mut std::process::Command, extra_env: &[(&str, String)]) {
-    for (key, value) in extra_env {
-        cmd.env(key, value);
-    }
-}
-
-pub(crate) fn run_detected_tool_command_with_timeout(
-    tool: &str,
-    args: &[&str],
-    timeout: Option<std::time::Duration>,
-    extra_env: &[(&str, String)],
-    working_dir: &Path,
-) -> Result<std::process::Output, String> {
-    if !VALID_TOOLS.contains(&tool) {
-        return Err(format!("Unsupported tool: {tool}"));
-    }
-    if args.iter().any(|arg| {
-        arg.is_empty()
-            || !arg
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    }) {
-        return Err("Invalid tool command arguments".to_string());
-    }
-
-    let deadline = CommandDeadline::from_timeout(timeout);
-
-    #[cfg(target_os = "windows")]
-    if let Some(distro) = wsl_distro_for_tool(tool) {
-        return run_wsl_tool_command(tool, args, &distro, deadline, extra_env, working_dir);
-    }
-
-    // Runtime execution only needs the default entry point. Full installation
-    // enumeration runs `--version` for every candidate and belongs to diagnostics.
-    let tool_path = locate_default_tool(tool, deadline)?;
-    let dir = tool_path
-        .parent()
-        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
-    let current_path = std::env::var_os("PATH")
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default();
-
-    #[cfg(target_os = "windows")]
-    {
-        run_windows_tool_command_capture(
-            &tool_path,
-            args,
-            &format!("{};{current_path}", dir.display()),
-            deadline,
-            extra_env,
-            working_dir,
-        )
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        use std::process::{Command, Stdio};
-
-        let mut cmd = Command::new(&tool_path);
-        cmd.args(args)
-            .env("PATH", format!("{}:{current_path}", dir.display()))
-            .current_dir(working_dir)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        apply_extra_env(&mut cmd, extra_env);
-        isolate_child_process_group(&mut cmd);
-        let child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to run {tool}: {e}"))?;
-        wait_child_output(child, deadline)
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn run_windows_tool_command_capture(
-    tool_path: &Path,
-    args: &[&str],
-    new_path: &str,
-    deadline: Option<CommandDeadline>,
-    extra_env: &[(&str, String)],
-    working_dir: &Path,
-) -> Result<std::process::Output, String> {
-    use std::process::{Command, Stdio};
-
-    let mut cmd = if is_windows_command_script(tool_path) {
-        let path = tool_path.to_string_lossy();
-        let args = args
-            .iter()
-            .map(|arg| windows_cmd_double_quote_arg(arg))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let command = format!(
-            "call {}{}",
-            win_quote_path_for_batch(&path),
-            if args.is_empty() {
-                String::new()
-            } else {
-                format!(" {args}")
-            }
-        );
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/D", "/S", "/C"])
-            .raw_arg(&command)
-            .env("PATH", new_path)
-            .creation_flags(CREATE_NO_WINDOW);
-        cmd
-    } else {
-        let mut cmd = Command::new(tool_path);
-        cmd.args(args)
-            .env("PATH", new_path)
-            .creation_flags(CREATE_NO_WINDOW);
-        cmd
-    };
-
-    apply_extra_env(&mut cmd, extra_env);
-    cmd.current_dir(working_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to run tool: {e}"))?;
-    wait_child_output(child, deadline)
-}
-
-/// Convert `\\wsl$\Distro\home\user\...` / `\\wsl.localhost\...` to a Linux path.
-#[cfg(target_os = "windows")]
-fn wsl_unc_path_to_linux(path: &Path) -> Option<String> {
-    use std::path::{Component, Prefix};
-
-    let mut components = path.components();
-    let Component::Prefix(prefix) = components.next()? else {
-        return None;
-    };
-    match prefix.kind() {
-        Prefix::UNC(server, _share) | Prefix::VerbatimUNC(server, _share) => {
-            let server_name = server.to_string_lossy();
-            if !(server_name.eq_ignore_ascii_case("wsl$")
-                || server_name.eq_ignore_ascii_case("wsl.localhost"))
-            {
-                return None;
-            }
-        }
-        _ => return None,
-    }
-
-    let mut linux = String::new();
-    for component in components {
-        match component {
-            Component::RootDir => {}
-            Component::Normal(part) => {
-                linux.push('/');
-                linux.push_str(&part.to_string_lossy());
-            }
-            Component::CurDir | Component::ParentDir | Component::Prefix(_) => return None,
-        }
-    }
-    if linux.is_empty() {
-        None
-    } else {
-        Some(linux)
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn build_wsl_env_argv(extra_env: &[(&str, String)]) -> Result<Vec<String>, String> {
-    let mut env_argv = Vec::new();
-    for (key, value) in extra_env {
-        if key.is_empty()
-            || key.contains('=')
-            || key.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err(format!("invalid env for {key}"));
-        }
-
-        let linux_value = if *key == "OPENCODE_CONFIG_DIR" {
-            let Some(value) = wsl_unc_path_to_linux(Path::new(value)) else {
-                continue;
-            };
-            value
-        } else {
-            value.clone()
-        };
-        if linux_value.chars().any(char::is_control) {
-            return Err(format!("invalid env for {key}"));
-        }
-        env_argv.push(format!("{key}={linux_value}"));
-    }
-    Ok(env_argv)
-}
-
-#[cfg(target_os = "windows")]
-fn build_wsl_tool_command(
-    tool: &str,
-    args: &[&str],
-    deadline: Option<CommandDeadline>,
-) -> Result<String, String> {
-    let invocation = std::iter::once(tool)
-        .chain(args.iter().copied())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let command = format!(
-        "for flag in -lic -lc -c; do if \"${{SHELL:-sh}}\" \"$flag\" 'command -v {tool}' >/dev/null 2>&1; then exec \"${{SHELL:-sh}}\" \"$flag\" '{invocation}'; fi; done; exit 127"
-    );
-
-    let Some(deadline) = deadline else {
-        return Ok(command);
-    };
-    let remaining = deadline.remaining()?;
-    let timeout_arg = format!("{:.3}s", remaining.as_secs_f64());
-    Ok(format!(
-        "command -v timeout >/dev/null 2>&1 || {{ echo 'timeout is required for bounded CLI execution' >&2; exit 127; }}; exec timeout --signal=TERM --kill-after=1s {timeout_arg} sh -c {}",
-        shell_single_quote(&command)
-    ))
-}
-
-#[cfg(target_os = "windows")]
-fn run_wsl_tool_command(
-    tool: &str,
-    args: &[&str],
-    distro: &str,
-    deadline: Option<CommandDeadline>,
-    extra_env: &[(&str, String)],
-    working_dir: &Path,
-) -> Result<std::process::Output, String> {
-    use std::process::{Command, Stdio};
-
-    if !is_valid_wsl_distro_name(distro) {
-        return Err(format!("[WSL:{distro}] invalid distro name"));
-    }
-
-    let command = build_wsl_tool_command(tool, args, deadline)?;
-    let linux_working_dir = wsl_unc_path_to_linux(working_dir)
-        .ok_or_else(|| format!("[WSL:{distro}] invalid working directory"))?;
-    let env_argv = build_wsl_env_argv(extra_env).map_err(|e| format!("[WSL:{distro}] {e}"))?;
-
-    let mut cmd = Command::new("wsl.exe");
-    cmd.arg("-d")
-        .arg(distro)
-        .arg("--cd")
-        .arg(linux_working_dir)
-        .arg("--");
-    if !env_argv.is_empty() {
-        cmd.arg("env");
-        for item in &env_argv {
-            cmd.arg(item);
-        }
-    }
-    cmd.args(["sh", "-c", &command])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("[WSL:{distro}] failed to run {tool}: {e}"))?;
-    let output = wait_child_output(child, deadline).map_err(|e| {
-        if e.starts_with("Command timed out") {
-            format!("[WSL:{distro}] {e}")
-        } else {
-            e
-        }
-    })?;
-    if output.status.code() == Some(124) {
-        return Err(format!(
-            "[WSL:{distro}] {}",
-            deadline
-                .map(CommandDeadline::timeout_error)
-                .unwrap_or_else(|| "Command timed out".to_string())
-        ));
-    }
-    Ok(output)
 }
 
 /// 基于已枚举的安装列表生成锚定升级命令（复用 enumerate 结果，避免二次探测）。
@@ -3793,242 +3424,6 @@ fn wsl_distro_from_path(path: &Path) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// 打开指定提供商的终端
-///
-/// 根据提供商配置的环境变量启动一个带有该提供商特定设置的终端
-/// 无需检查是否为当前激活的提供商，任何提供商都可以打开终端
-#[allow(non_snake_case)]
-#[tauri::command]
-pub async fn open_provider_terminal(
-    state: State<'_, crate::store::AppState>,
-    app: String,
-    #[allow(non_snake_case)] providerId: String,
-    cwd: Option<String>,
-) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    let launch_cwd = resolve_launch_cwd(cwd)?;
-
-    // 获取提供商配置
-    let providers = ProviderService::list(state.inner(), app_type.clone())
-        .map_err(|e| format!("获取提供商列表失败: {e}"))?;
-
-    let provider = providers
-        .get(&providerId)
-        .ok_or_else(|| format!("提供商 {providerId} 不存在"))?;
-
-    // 从提供商配置中提取环境变量
-    let config = &provider.settings_config;
-    let env_vars = extract_env_vars_from_config(config, &app_type);
-
-    // 根据平台启动终端，传入提供商ID用于生成唯一的配置文件名
-    launch_terminal_with_env(env_vars, &providerId, launch_cwd.as_deref())
-        .map_err(|e| format!("启动终端失败: {e}"))?;
-
-    Ok(true)
-}
-
-/// 从提供商配置中提取环境变量
-fn extract_env_vars_from_config(
-    config: &serde_json::Value,
-    app_type: &AppType,
-) -> Vec<(String, String)> {
-    let mut env_vars = Vec::new();
-
-    let Some(obj) = config.as_object() else {
-        return env_vars;
-    };
-
-    // 处理 env 字段（Claude/Gemini 通用）
-    if let Some(env) = obj.get("env").and_then(|v| v.as_object()) {
-        for (key, value) in env {
-            if let Some(str_val) = value.as_str() {
-                env_vars.push((key.clone(), str_val.to_string()));
-            }
-        }
-
-        // 处理 base_url: 根据应用类型添加对应的环境变量
-        let base_url_key = match app_type {
-            AppType::Claude | AppType::ClaudeDesktop => Some("ANTHROPIC_BASE_URL"),
-            AppType::Gemini => Some("GOOGLE_GEMINI_BASE_URL"),
-            _ => None,
-        };
-
-        if let Some(key) = base_url_key {
-            if let Some(url_str) = env.get(key).and_then(|v| v.as_str()) {
-                env_vars.push((key.to_string(), url_str.to_string()));
-            }
-        }
-    }
-
-    // Codex 使用 auth 字段转换为 OPENAI_API_KEY
-    if *app_type == AppType::Codex {
-        if let Some(auth) = obj.get("auth").and_then(|v| v.as_str()) {
-            env_vars.push(("OPENAI_API_KEY".to_string(), auth.to_string()));
-        }
-    }
-
-    // Gemini 使用 api_key 字段转换为 GEMINI_API_KEY
-    if *app_type == AppType::Gemini {
-        if let Some(api_key) = obj.get("api_key").and_then(|v| v.as_str()) {
-            env_vars.push(("GEMINI_API_KEY".to_string(), api_key.to_string()));
-        }
-    }
-
-    env_vars
-}
-
-fn resolve_launch_cwd(cwd: Option<String>) -> Result<Option<PathBuf>, String> {
-    let Some(raw_path) = cwd.filter(|value| !value.trim().is_empty()) else {
-        return Ok(None);
-    };
-
-    if raw_path.contains('\n') || raw_path.contains('\r') {
-        return Err("目录路径包含非法换行符".to_string());
-    }
-
-    let path = Path::new(&raw_path);
-    if !path.exists() {
-        return Err(format!("目录不存在: {raw_path}"));
-    }
-
-    let resolved = std::fs::canonicalize(path).map_err(|e| format!("解析目录失败: {e}"))?;
-    if !resolved.is_dir() {
-        return Err(format!("选择的路径不是文件夹: {}", resolved.display()));
-    }
-
-    #[cfg(target_os = "windows")]
-    let resolved = windows_shell_compatible_path(&resolved);
-
-    Ok(Some(resolved))
-}
-
-/// 创建临时配置文件并启动 claude 终端
-/// 使用 --settings 参数传入提供商特定的 API 配置
-fn launch_terminal_with_env(
-    env_vars: Vec<(String, String)>,
-    provider_id: &str,
-    cwd: Option<&Path>,
-) -> Result<(), String> {
-    let temp_dir = std::env::temp_dir();
-    let config_file = temp_dir.join(format!(
-        "claude_{}_{}.json",
-        provider_id,
-        std::process::id()
-    ));
-
-    // 创建并写入配置文件
-    write_claude_config(&config_file, &env_vars)?;
-
-    #[cfg(target_os = "macos")]
-    {
-        launch_macos_terminal(&config_file, cwd)?;
-        Ok(())
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        launch_linux_terminal(&config_file, cwd)?;
-        Ok(())
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        launch_windows_terminal(&temp_dir, &config_file, cwd)?;
-        Ok(())
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    Err("不支持的操作系统".to_string())
-}
-
-/// 写入 claude 配置文件
-fn write_claude_config(
-    config_file: &std::path::Path,
-    env_vars: &[(String, String)],
-) -> Result<(), String> {
-    let mut config_obj = serde_json::Map::new();
-    let mut env_obj = serde_json::Map::new();
-
-    for (key, value) in env_vars {
-        env_obj.insert(key.clone(), serde_json::Value::String(value.clone()));
-    }
-
-    config_obj.insert("env".to_string(), serde_json::Value::Object(env_obj));
-
-    let config_json =
-        serde_json::to_string_pretty(&config_obj).map_err(|e| format!("序列化配置失败: {e}"))?;
-
-    std::fs::write(config_file, config_json).map_err(|e| format!("写入配置文件失败: {e}"))
-}
-
-/// macOS: 根据用户首选终端启动
-#[cfg(target_os = "macos")]
-fn launch_macos_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let preferred = crate::settings::get_preferred_terminal();
-    let terminal = preferred.as_deref().unwrap_or("terminal");
-
-    let shell = get_user_shell();
-    let exec_line = build_exec_line(&shell, cwd);
-    let final_cd_command = build_final_shell_cd_command(&shell, cwd);
-
-    let temp_dir = std::env::temp_dir();
-    let script_file = temp_dir.join(format!("mskills_launcher_{}.sh", std::process::id()));
-    let config_path = config_file.to_string_lossy();
-    let provider_command = build_provider_command_line(&shell, &config_path, cwd);
-
-    // Write the shell script to a temp file
-    // 脚本使用 POSIX sh 语法确保可移植性，exec 行切换到用户交互式 shell
-    let script_content = format!(
-        r#"#!/usr/bin/env sh
-trap 'rm -f "{config_path}" "{script_file}"' EXIT
-echo "Using provider-specific claude config:"
-echo "{config_path}"
-{provider_command}
-{final_cd_command}
-{exec_line}
-"#,
-        config_path = config_path,
-        script_file = script_file.display(),
-        provider_command = provider_command,
-        final_cd_command = final_cd_command,
-        exec_line = exec_line,
-    );
-
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-
-    // Make script executable
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
-
-    // Try the preferred terminal first, fall back to Terminal.app if it fails
-    // Note: Kitty doesn't need the -e flag, others do
-    let result = match terminal {
-        "iterm2" => launch_macos_iterm2(&script_file),
-        "warp" => launch_macos_warp(&script_file),
-        "alacritty" => launch_macos_open_app("Alacritty", &script_file, true),
-        "kitty" => launch_macos_open_app("kitty", &script_file, false),
-        "ghostty" => launch_macos_ghostty(&script_file),
-        "otty" => launch_macos_otty(&script_file),
-        "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
-        "kaku" => launch_macos_open_app("Kaku", &script_file, true),
-        _ => launch_macos_terminal_app(&script_file),
-    };
-
-    // If preferred terminal fails and it's not the default, try Terminal.app as fallback
-    if result.is_err() && terminal != "terminal" {
-        log::warn!(
-            "首选终端 {} 启动失败，回退到 Terminal.app: {:?}",
-            terminal,
-            result.as_ref().err()
-        );
-        return launch_macos_terminal_app(&script_file);
-    }
-
-    result
 }
 
 /// Escape a value as an AppleScript string literal.
@@ -4355,114 +3750,8 @@ fn launch_macos_warp(script_file: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Linux: 根据用户首选终端启动
 #[cfg(target_os = "linux")]
-fn launch_linux_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    use std::process::Command;
-
-    let preferred = crate::settings::get_preferred_terminal();
-
-    let shell = get_user_shell();
-    let exec_line = build_exec_line(&shell, cwd);
-    let final_cd_command = build_final_shell_cd_command(&shell, cwd);
-
-    // Default terminal list with their arguments
-    let default_terminals = [
-        ("gnome-terminal", vec!["--"]),
-        ("konsole", vec!["-e"]),
-        ("xfce4-terminal", vec!["-e"]),
-        ("mate-terminal", vec!["--"]),
-        ("lxterminal", vec!["-e"]),
-        ("alacritty", vec!["-e"]),
-        ("kitty", vec!["-e"]),
-        ("ghostty", vec!["-e"]),
-    ];
-
-    // Create temp script file
-    let temp_dir = std::env::temp_dir();
-    let script_file = temp_dir.join(format!("mskills_launcher_{}.sh", std::process::id()));
-    let config_path = config_file.to_string_lossy();
-    let provider_command = build_provider_command_line(&shell, &config_path, cwd);
-
-    let script_content = format!(
-        r#"#!/usr/bin/env sh
-trap 'rm -f "{config_path}" "{script_file}"' EXIT
-echo "Using provider-specific claude config:"
-echo "{config_path}"
-{provider_command}
-{final_cd_command}
-{exec_line}
-"#,
-        config_path = config_path,
-        script_file = script_file.display(),
-        provider_command = provider_command,
-        final_cd_command = final_cd_command,
-        exec_line = exec_line,
-    );
-
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
-
-    // Build terminal list: preferred terminal first (if specified), then defaults
-    let terminals_to_try: Vec<(&str, Vec<&str>)> = if let Some(ref pref) = preferred {
-        // Find the preferred terminal's args from default list
-        let pref_args = default_terminals
-            .iter()
-            .find(|(name, _)| *name == pref.as_str())
-            .map(|(_, args)| args.to_vec())
-            .unwrap_or_else(|| vec!["-e"]); // Default args for unknown terminals
-
-        let mut list = vec![(pref.as_str(), pref_args)];
-        // Add remaining terminals as fallbacks
-        for (name, args) in &default_terminals {
-            if *name != pref.as_str() {
-                list.push((*name, args.to_vec()));
-            }
-        }
-        list
-    } else {
-        default_terminals
-            .iter()
-            .map(|(name, args)| (*name, args.to_vec()))
-            .collect()
-    };
-
-    let mut last_error = String::from("未找到可用的终端");
-
-    for (terminal, args) in terminals_to_try {
-        // Check if terminal exists in common paths
-        let terminal_exists = std::path::Path::new(&format!("/usr/bin/{}", terminal)).exists()
-            || std::path::Path::new(&format!("/bin/{}", terminal)).exists()
-            || std::path::Path::new(&format!("/usr/local/bin/{}", terminal)).exists()
-            || which_command(terminal);
-
-        if terminal_exists {
-            let result = Command::new(terminal)
-                .args(&args)
-                .arg("sh")
-                .arg(script_file.to_string_lossy().as_ref())
-                .spawn();
-
-            match result {
-                Ok(_) => return Ok(()),
-                Err(e) => {
-                    last_error = format!("执行 {} 失败: {}", terminal, e);
-                }
-            }
-        }
-    }
-
-    // Clean up on failure
-    let _ = std::fs::remove_file(&script_file);
-    let _ = std::fs::remove_file(config_file);
-    Err(last_error)
-}
-
-/// Check if a command exists using `which`
-#[cfg(target_os = "linux")]
+#[allow(dead_code)]
 fn which_command(cmd: &str) -> bool {
     use std::process::Command;
     Command::new("which")
@@ -4470,63 +3759,6 @@ fn which_command(cmd: &str) -> bool {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
-}
-
-/// Windows: 根据用户首选终端启动
-#[cfg(target_os = "windows")]
-fn launch_windows_terminal(
-    temp_dir: &std::path::Path,
-    config_file: &std::path::Path,
-    cwd: Option<&Path>,
-) -> Result<(), String> {
-    let preferred = crate::settings::get_preferred_terminal();
-    let terminal = preferred.as_deref().unwrap_or("cmd");
-
-    let bat_file = temp_dir.join(format!("mskills_claude_{}.bat", std::process::id()));
-    let config_path_for_batch = escape_windows_batch_value(&config_file.to_string_lossy());
-    let cwd_command = build_windows_cwd_command(cwd);
-
-    let content = format!(
-        "@echo off
-{cwd_command}
-echo Using provider-specific claude config:
-echo {}
-claude --settings \"{}\"
-del \"{}\" >nul 2>&1
-del \"%~f0\" >nul 2>&1
-",
-        config_path_for_batch,
-        config_path_for_batch,
-        config_path_for_batch,
-        cwd_command = cwd_command,
-    );
-
-    std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
-
-    let bat_path = bat_file.to_string_lossy();
-    let ps_cmd = format!("& '{}'", bat_path);
-
-    // Try the preferred terminal first
-    let result = match terminal {
-        "powershell" => run_windows_start_command(
-            &["powershell", "-NoExit", "-Command", &ps_cmd],
-            "PowerShell",
-        ),
-        "wt" => run_windows_start_command(&["wt", "cmd", "/K", &bat_path], "Windows Terminal"),
-        _ => run_windows_start_command(&["cmd", "/K", &bat_path], "cmd"), // "cmd" or default
-    };
-
-    // If preferred terminal fails and it's not the default, try cmd as fallback
-    if result.is_err() && terminal != "cmd" {
-        log::warn!(
-            "首选终端 {} 启动失败，回退到 cmd: {:?}",
-            terminal,
-            result.as_ref().err()
-        );
-        return run_windows_start_command(&["cmd", "/K", &bat_path], "cmd");
-    }
-
-    result
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -4602,6 +3834,7 @@ fn run_windows_start_command(args: &[&str], terminal_name: &str) -> Result<(), S
 ///
 /// **Security**：`command_line` 会被原样拼进 shell/batch 脚本，调用方必须
 /// 保证它是可信字符串（当前只由后端硬编码调用）。
+#[allow(dead_code)]
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
     let temp_dir = std::env::temp_dir();
     let pid = std::process::id();
@@ -4840,43 +4073,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn wsl_env_allows_spaces_in_unc_config_path() {
-        let extra_env = [
-            (
-                "OPENCODE_CONFIG_DIR",
-                r"\\wsl$\Ubuntu\home\Jane Doe\.config\opencode".to_string(),
-            ),
-            ("OPENCODE_DISABLE_PROJECT_CONFIG", "true".to_string()),
-        ];
-
-        assert_eq!(
-            build_wsl_env_argv(&extra_env).unwrap(),
-            vec![
-                "OPENCODE_CONFIG_DIR=/home/Jane Doe/.config/opencode".to_string(),
-                "OPENCODE_DISABLE_PROJECT_CONFIG=true".to_string(),
-            ]
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn wsl_env_skips_host_config_path() {
-        let extra_env = [
-            (
-                "OPENCODE_CONFIG_DIR",
-                r"C:\Users\Jane Doe\.config\opencode".to_string(),
-            ),
-            ("OPENCODE_DISABLE_PROJECT_CONFIG", "true".to_string()),
-        ];
-
-        assert_eq!(
-            build_wsl_env_argv(&extra_env).unwrap(),
-            vec!["OPENCODE_DISABLE_PROJECT_CONFIG=true".to_string()]
-        );
-    }
-
     #[cfg(unix)]
     fn set_test_executable(path: &Path, executable: bool) {
         use std::os::unix::fs::PermissionsExt;
@@ -4884,75 +4080,6 @@ mod tests {
         let mode = if executable { 0o755 } else { 0o644 };
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
             .expect("fixture permissions should be set");
-    }
-
-    #[test]
-    fn test_build_exec_line() {
-        assert_eq!(build_exec_line("/bin/zsh", None), "exec '/bin/zsh' -l");
-        assert_eq!(build_exec_line("/bin/bash", None), "exec '/bin/bash'");
-        assert_eq!(
-            build_exec_line("/opt/homebrew dir/bin/fish", None),
-            "exec '/opt/homebrew dir/bin/fish'"
-        );
-        assert_eq!(build_exec_line("/bin/sh", None), "exec '/bin/sh'");
-        assert_eq!(
-            build_exec_line("/tmp/shell'quote/zsh", None),
-            "exec '/tmp/shell'\"'\"'quote/zsh' -l"
-        );
-        assert_eq!(
-            build_exec_line("/bin/zsh", Some(Path::new("/tmp/project"))),
-            r#"exec '/bin/zsh' -lc 'cd '"'"'/tmp/project'"'"' || exit 1; exec '"'"'/bin/zsh'"'"' -i'"#
-        );
-    }
-
-    #[test]
-    fn test_build_provider_command_line_uses_user_shell_environment() {
-        assert_eq!(
-            build_provider_command_line("/bin/zsh", "/tmp/claude config.json", None),
-            "'/bin/zsh' -lic 'claude --settings '\"'\"'/tmp/claude config.json'\"'\"''"
-        );
-        assert_eq!(
-            build_provider_command_line(
-                "/bin/bash",
-                "/tmp/claude config.json",
-                Some(Path::new("/tmp/project"))
-            ),
-            r#"'/bin/bash' -ic 'cd '"'"'/tmp/project'"'"' && claude --settings '"'"'/tmp/claude config.json'"'"''"#
-        );
-        assert_eq!(
-            build_provider_command_line(
-                "/bin/sh",
-                "/tmp/claude config.json",
-                Some(Path::new("/tmp/project O'Brien"))
-            ),
-            r#"'/bin/sh' -c 'cd '"'"'/tmp/project O'"'"'"'"'"'"'"'"'Brien'"'"' && claude --settings '"'"'/tmp/claude config.json'"'"''"#
-        );
-    }
-
-    #[test]
-    fn test_build_final_shell_cd_command() {
-        assert_eq!(build_final_shell_cd_command("/bin/zsh", None), "");
-        assert_eq!(
-            build_final_shell_cd_command("/bin/zsh", Some(Path::new("/tmp/project"))),
-            ""
-        );
-        assert_eq!(
-            build_final_shell_cd_command("/bin/bash", Some(Path::new("/tmp/project O'Brien"))),
-            "cd '/tmp/project O'\"'\"'Brien' || exit 1\n"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn test_get_user_shell_fallback() {
-        // $SHELL 未设置时应按平台 fallback
-        // 此测试验证 fallback 逻辑，但不验证环境变量值（取决于运行环境）
-        let shell = get_user_shell();
-        // 至少应返回一个合法的绝对路径
-        assert!(valid_user_shell_path(&shell));
-        // basename 应为合法 shell 名
-        let basename = shell.rsplit('/').next().unwrap_or("sh");
-        assert!(["sh", "bash", "zsh", "fish", "dash"].contains(&basename));
     }
 
     #[cfg(unix)]
@@ -7056,30 +6183,6 @@ mod tests {
             decode_command_output(&output.stdout).trim(),
             "codex-cli 0.144.3"
         );
-    }
-
-    #[test]
-    fn resolve_launch_cwd_accepts_existing_directory() {
-        let resolved =
-            resolve_launch_cwd(Some(std::env::temp_dir().to_string_lossy().into_owned()))
-                .expect("temp dir should resolve")
-                .expect("temp dir should be present");
-
-        assert!(resolved.is_dir());
-    }
-
-    #[test]
-    fn resolve_launch_cwd_rejects_missing_directory() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock should be after epoch")
-            .as_nanos();
-        let missing = std::env::temp_dir().join(format!("mskills-missing-{unique}"));
-
-        let error = resolve_launch_cwd(Some(missing.to_string_lossy().into_owned()))
-            .expect_err("missing directory should fail");
-
-        assert!(error.contains("目录不存在"));
     }
 
     #[cfg(target_os = "macos")]

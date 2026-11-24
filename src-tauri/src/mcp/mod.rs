@@ -18,6 +18,7 @@ mod gemini;
 mod grokbuild;
 mod hermes;
 mod opencode;
+pub mod probe;
 pub(crate) mod validation;
 
 // 重新导出公共 API

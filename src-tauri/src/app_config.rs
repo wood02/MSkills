@@ -423,7 +423,6 @@ pub struct PromptRoot {
 use crate::config::{copy_file, get_app_config_dir, get_app_config_path, write_json_file};
 use crate::error::AppError;
 use crate::prompt_files::prompt_file_path;
-use crate::provider::ProviderManager;
 
 /// 应用类型
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -597,9 +596,9 @@ impl CommonConfigSnippets {
 pub struct MultiAppConfig {
     #[serde(default = "default_version")]
     pub version: u32,
-    /// 应用管理器（claude/codex）
+    /// 应用管理器（claude/codex，保留用于旧 config.json 迁移）
     #[serde(flatten)]
-    pub apps: HashMap<String, ProviderManager>,
+    pub apps: HashMap<String, serde_json::Value>,
     /// MCP 配置（按客户端分治）
     #[serde(default)]
     pub mcp: McpRoot,
@@ -624,14 +623,15 @@ fn default_version() -> u32 {
 impl Default for MultiAppConfig {
     fn default() -> Self {
         let mut apps = HashMap::new();
-        apps.insert("claude".to_string(), ProviderManager::default());
-        apps.insert("claude-desktop".to_string(), ProviderManager::default());
-        apps.insert("codex".to_string(), ProviderManager::default());
-        apps.insert("gemini".to_string(), ProviderManager::default());
-        apps.insert("grokbuild".to_string(), ProviderManager::default());
-        apps.insert("opencode".to_string(), ProviderManager::default());
-        apps.insert("openclaw".to_string(), ProviderManager::default());
-        apps.insert("hermes".to_string(), ProviderManager::default());
+        let empty = || serde_json::json!({"providers": {}, "current": ""});
+        apps.insert("claude".to_string(), empty());
+        apps.insert("claude-desktop".to_string(), empty());
+        apps.insert("codex".to_string(), empty());
+        apps.insert("gemini".to_string(), empty());
+        apps.insert("grokbuild".to_string(), empty());
+        apps.insert("opencode".to_string(), empty());
+        apps.insert("openclaw".to_string(), empty());
+        apps.insert("hermes".to_string(), empty());
 
         Self {
             version: 2,
@@ -714,9 +714,10 @@ impl MultiAppConfig {
 
         // 确保 gemini 应用存在（兼容旧配置文件）
         if !config.apps.contains_key("gemini") {
-            config
-                .apps
-                .insert("gemini".to_string(), ProviderManager::default());
+            config.apps.insert(
+                "gemini".to_string(),
+                serde_json::json!({"providers": {}, "current": ""}),
+            );
             updated = true;
         }
 
@@ -766,21 +767,14 @@ impl MultiAppConfig {
         Ok(())
     }
 
-    /// 获取指定应用的管理器
-    pub fn get_manager(&self, app: &AppType) -> Option<&ProviderManager> {
-        self.apps.get(app.as_str())
-    }
-
-    /// 获取指定应用的管理器（可变引用）
-    pub fn get_manager_mut(&mut self, app: &AppType) -> Option<&mut ProviderManager> {
-        self.apps.get_mut(app.as_str())
-    }
-
     /// 确保应用存在
+    #[allow(dead_code)]
     pub fn ensure_app(&mut self, app: &AppType) {
         if !self.apps.contains_key(app.as_str()) {
-            self.apps
-                .insert(app.as_str().to_string(), ProviderManager::default());
+            self.apps.insert(
+                app.as_str().to_string(),
+                serde_json::json!({"providers": {}, "current": ""}),
+            );
         }
     }
 

@@ -2,13 +2,8 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { providersApi, settingsApi } from "@/lib/api";
-import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
-import {
-  invalidatePiDirectoryCaches,
-  useSettingsQuery,
-  useSaveSettingsMutation,
-} from "@/lib/query";
+import { settingsApi } from "@/lib/api";
+import { useSettingsQuery, useSaveSettingsMutation } from "@/lib/query";
 import type { Settings } from "@/types";
 import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
 import {
@@ -132,58 +127,6 @@ export function useSettings(): UseSettingsResult {
     setRequiresRestart,
   ]);
 
-  // 同步 Claude 插件集成配置到 ~/.claude/settings.json
-  // 返回 true 表示已执行过 syncCurrentProvidersLiveSafe，调用方可跳过重复同步
-  // prevEnabled 必须由调用方在 saveMutation 之前从实时缓存（queryClient.getQueryData）捕获，
-  // 避免 useCallback closure 中 data 因未 re-render 而滞后导致的快速连切 race。
-  const syncClaudePluginIfChanged = useCallback(
-    async (
-      enabled: boolean | undefined,
-      prevEnabled: boolean | undefined,
-    ): Promise<boolean> => {
-      if (enabled === undefined || enabled === prevEnabled) return false;
-      try {
-        if (enabled) {
-          const currentId = await providersApi.getCurrent("claude");
-          let isOfficial = false;
-          if (currentId) {
-            const allProviders = await providersApi.getAll("claude");
-            isOfficial = allProviders[currentId]?.category === "official";
-          }
-          await settingsApi.applyClaudePluginConfig({ official: isOfficial });
-        } else {
-          await settingsApi.applyClaudePluginConfig({ official: true });
-        }
-
-        const syncResult = await syncCurrentProvidersLiveSafe();
-        if (!syncResult.ok) {
-          console.warn(
-            "[useSettings] Failed to sync providers after toggling Claude plugin",
-            syncResult.error,
-          );
-          toast.error(
-            t("notifications.syncClaudePluginFailed", {
-              defaultValue: "同步 Claude 插件失败",
-            }),
-          );
-        }
-        return true;
-      } catch (error) {
-        console.warn(
-          "[useSettings] Failed to sync Claude plugin config",
-          error,
-        );
-        toast.error(
-          t("notifications.syncClaudePluginFailed", {
-            defaultValue: "同步 Claude 插件失败",
-          }),
-        );
-        return false;
-      }
-    },
-    [t],
-  );
-
   // 即时保存设置（用于 General 标签页的实时更新）
   // 保存基础配置 + 独立的系统 API 调用（开机自启）
   const autoSaveSettings = useCallback(
@@ -226,12 +169,6 @@ export function useSettings(): UseSettingsResult {
           dshConfigDir: sanitizedDshDir,
           language: mergedSettings.language,
         };
-
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
-        // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
 
         // 保存到配置文件
         await saveMutation.mutateAsync(payload);
@@ -283,11 +220,6 @@ export function useSettings(): UseSettingsResult {
           }
         }
 
-        await syncClaudePluginIfChanged(
-          payload.enableClaudePluginIntegration,
-          prevPluginEnabled,
-        );
-
         // 持久化语言偏好
         try {
           if (typeof window !== "undefined" && updates.language) {
@@ -302,7 +234,7 @@ export function useSettings(): UseSettingsResult {
 
         // 更新托盘菜单
         try {
-          await providersApi.updateTrayMenu();
+          await settingsApi.updateTrayMenu();
         } catch (error) {
           console.warn("[useSettings] Failed to refresh tray menu", error);
         }
@@ -319,7 +251,7 @@ export function useSettings(): UseSettingsResult {
         throw error;
       }
     },
-    [data, queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
+    [data, saveMutation, settings, t],
   );
 
   // 完整保存设置（用于 Advanced 标签页的手动保存）
@@ -349,13 +281,7 @@ export function useSettings(): UseSettingsResult {
         const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
         const sanitizedDshDir = sanitizeDir(mergedSettings.dshConfigDir);
         const previousAppDir = initialAppConfigDir;
-        const previousClaudeDir = sanitizeDir(data?.claudeConfigDir);
-        const previousCodexDir = sanitizeDir(data?.codexConfigDir);
-        const previousGeminiDir = sanitizeDir(data?.geminiConfigDir);
         const previousAntigravityDir = sanitizeDir(data?.antigravityConfigDir);
-        const previousGrokDir = sanitizeDir(data?.grokConfigDir);
-        const previousOpencodeDir = sanitizeDir(data?.opencodeConfigDir);
-        const previousOpenclawDir = sanitizeDir(data?.openclawConfigDir);
         const previousPiDir = sanitizeDir(data?.piConfigDir);
         const previousDshDir = sanitizeDir(data?.dshConfigDir);
         const {
@@ -377,12 +303,6 @@ export function useSettings(): UseSettingsResult {
           dshConfigDir: sanitizedDshDir,
           language: mergedSettings.language,
         };
-
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
-        // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
 
@@ -432,11 +352,6 @@ export function useSettings(): UseSettingsResult {
           }
         }
 
-        const pluginSynced = await syncClaudePluginIfChanged(
-          payload.enableClaudePluginIntegration,
-          prevPluginEnabled,
-        );
-
         try {
           if (typeof window !== "undefined" && payload.language) {
             window.localStorage.setItem("language", payload.language);
@@ -449,47 +364,29 @@ export function useSettings(): UseSettingsResult {
         }
 
         try {
-          await providersApi.updateTrayMenu();
+          await settingsApi.updateTrayMenu();
         } catch (error) {
           console.warn("[useSettings] Failed to refresh tray menu", error);
         }
 
-        // 任一 app 的目录覆盖发生变化后，立即把当前状态投影到新的 live 目录。
-        // 如果插件同步已经执行过 syncCurrentProvidersLiveSafe，则跳过避免重复
-        const claudeDirChanged = sanitizedClaudeDir !== previousClaudeDir;
-        const codexDirChanged = sanitizedCodexDir !== previousCodexDir;
-        const geminiDirChanged = sanitizedGeminiDir !== previousGeminiDir;
         const antigravityDirChanged =
           sanitizedAntigravityDir !== previousAntigravityDir;
-        const grokDirChanged = sanitizedGrokDir !== previousGrokDir;
-        const opencodeDirChanged = sanitizedOpencodeDir !== previousOpencodeDir;
-        const openclawDirChanged = sanitizedOpenclawDir !== previousOpenclawDir;
         const piDirChanged = sanitizedPiDir !== previousPiDir;
-        if (
-          !pluginSynced &&
-          (claudeDirChanged ||
-            codexDirChanged ||
-            geminiDirChanged ||
-            antigravityDirChanged ||
-            grokDirChanged ||
-            opencodeDirChanged ||
-            openclawDirChanged)
-        ) {
-          const syncResult = await syncCurrentProvidersLiveSafe();
-          if (!syncResult.ok) {
-            console.warn(
-              "[useSettings] Failed to sync current providers after directory change",
-              syncResult.error,
-            );
-          }
-        }
         if (piDirChanged) {
-          await invalidatePiDirectoryCaches(queryClient);
+          await Promise.all([
+            queryClient.invalidateQueries({
+              queryKey: ["pi", "sessionDiscovery"],
+            }),
+            queryClient.invalidateQueries({
+              queryKey: ["skills", "installed"],
+            }),
+            queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+          ]);
         }
         if (sanitizedDshDir !== previousDshDir || antigravityDirChanged) {
           await Promise.all(
-            [["providers", "dsh"], ["mcp"], ["skills"], ["sessions"]].map(
-              (queryKey) => queryClient.invalidateQueries({ queryKey }),
+            [["mcp"], ["skills"], ["sessions"]].map((queryKey) =>
+              queryClient.invalidateQueries({ queryKey }),
             ),
           );
         }
@@ -526,7 +423,6 @@ export function useSettings(): UseSettingsResult {
       saveMutation,
       settings,
       setRequiresRestart,
-      syncClaudePluginIfChanged,
       t,
     ],
   );

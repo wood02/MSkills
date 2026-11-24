@@ -85,30 +85,6 @@ pub fn session_roots() -> Vec<PathBuf> {
     }
 }
 
-/// Return candidate JSONL files using Pi's active root and layout rules.
-/// Oversized files remain candidates so the usage importer can report them
-/// instead of silently treating an incomplete import as success.
-pub(crate) fn session_files() -> Result<Vec<PathBuf>, String> {
-    session_files_from_resolution(resolve_session_root())
-}
-
-fn session_files_from_resolution(
-    resolution: SessionRootResolution,
-) -> Result<Vec<PathBuf>, String> {
-    match resolution {
-        SessionRootResolution::Available { root, layout } => {
-            let mut files = Vec::new();
-            collect_jsonl_files(&root, layout, &mut files, false);
-            files.sort();
-            Ok(files)
-        }
-        SessionRootResolution::RequiresProjectContext { configured_path } => Err(format!(
-            "Pi sessionDir '{configured_path}' requires a project cwd and cannot be globally enumerated"
-        )),
-        SessionRootResolution::Unavailable { reason } => Err(reason),
-    }
-}
-
 pub fn session_discovery() -> PiSessionDiscovery {
     match resolve_session_root() {
         SessionRootResolution::Available { .. } => PiSessionDiscovery::Available,
@@ -955,20 +931,6 @@ mod tests {
             ),
             SessionRootResolution::Available { root, .. } if root == directory
         ));
-
-        let unavailable = SessionRootResolution::Unavailable {
-            reason: "fixture unavailable".to_string(),
-        };
-        assert_eq!(
-            session_files_from_resolution(unavailable).expect_err("discovery error"),
-            "fixture unavailable"
-        );
-        let relative = SessionRootResolution::RequiresProjectContext {
-            configured_path: ".pi/sessions".to_string(),
-        };
-        assert!(session_files_from_resolution(relative)
-            .expect_err("relative discovery error")
-            .contains("requires a project cwd"));
     }
 
     #[test]

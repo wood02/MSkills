@@ -46,74 +46,18 @@ impl Database {
         tx: &rusqlite::Transaction<'_>,
         config: &MultiAppConfig,
     ) -> Result<(), AppError> {
-        // 1. 迁移 Providers
-        Self::migrate_providers(tx, config)?;
-
-        // 2. 迁移 MCP Servers
+        // 1. 迁移 MCP Servers
         Self::migrate_mcp_servers(tx, config)?;
 
-        // 3. 迁移 Prompts
+        // 2. 迁移 Prompts
         Self::migrate_prompts(tx, config)?;
 
-        // 4. 迁移 Skills
+        // 3. 迁移 Skills
         Self::migrate_skills(tx, config)?;
 
-        // 5. 迁移 Common Config
+        // 4. 迁移 Common Config
         Self::migrate_common_config(tx, config)?;
 
-        Ok(())
-    }
-
-    /// 迁移供应商数据
-    fn migrate_providers(
-        tx: &rusqlite::Transaction<'_>,
-        config: &MultiAppConfig,
-    ) -> Result<(), AppError> {
-        for (app_key, manager) in &config.apps {
-            let app_type = app_key;
-            let current_id = &manager.current;
-
-            for (id, provider) in &manager.providers {
-                let is_current = if id == current_id { 1 } else { 0 };
-
-                // 处理 meta 和 endpoints
-                let mut meta_clone = provider.meta.clone().unwrap_or_default();
-                let endpoints = std::mem::take(&mut meta_clone.custom_endpoints);
-
-                tx.execute(
-                    "INSERT OR REPLACE INTO providers (
-                        id, app_type, name, settings_config, website_url, category,
-                        created_at, sort_index, notes, icon, icon_color, meta, is_current
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                    params![
-                        id,
-                        app_type,
-                        provider.name,
-                        to_json_string(&provider.settings_config)?,
-                        provider.website_url,
-                        provider.category,
-                        provider.created_at,
-                        provider.sort_index,
-                        provider.notes,
-                        provider.icon,
-                        provider.icon_color,
-                        to_json_string(&meta_clone)?,
-                        is_current,
-                    ],
-                )
-                .map_err(|e| AppError::Database(format!("Migrate provider failed: {e}")))?;
-
-                // 迁移 Endpoints
-                for (url, endpoint) in endpoints {
-                    tx.execute(
-                        "INSERT INTO provider_endpoints (provider_id, app_type, url, added_at)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![id, app_type, url, endpoint.added_at],
-                    )
-                    .map_err(|e| AppError::Database(format!("Migrate endpoint failed: {e}")))?;
-                }
-            }
-        }
         Ok(())
     }
 

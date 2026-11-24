@@ -211,7 +211,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
       });
       setPendingPreviewAction(null);
       setDirty(false);
-      toast.success(`已应用提示词到 ${activePath}`);
+      toast.success(`已应用 Rule 到 ${activePath}`);
     } catch (error) {
       toast.error(t("common.error"), { description: String(error) });
     }
@@ -219,7 +219,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
 
   const handleApplyPrompt = async () => {
     if (!selectedPromptId) {
-      toast.error("请先选择一个全局提示词模板");
+      toast.error("请先选择一条全局 Rule");
       return;
     }
     if (applyMode === "overwrite") {
@@ -386,7 +386,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
               onValueChange={setSelectedPromptId}
             >
               <SelectTrigger className="h-7 w-40 text-xs">
-                <SelectValue placeholder="选择全局 Prompt" />
+                <SelectValue placeholder="选择全局 Rule" />
               </SelectTrigger>
               <SelectContent>
                 {allPrompts.map((p) => (

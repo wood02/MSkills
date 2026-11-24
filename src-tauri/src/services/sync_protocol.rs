@@ -61,21 +61,11 @@ where
 /// Tables whose changes make the remote configuration snapshot stale.
 ///
 /// Keep this transport-agnostic so WebDAV and S3 cannot silently drift apart.
-/// `model_pricing` is intentionally excluded while its local JSON sidecar is
-/// the user-owned SSOT.
 pub(crate) fn should_trigger_auto_sync_for_table(table: &str) -> bool {
     let normalized = table.trim().to_ascii_lowercase();
     matches!(
         normalized.as_str(),
-        "providers"
-            | "provider_endpoints"
-            | "mcp_servers"
-            | "prompts"
-            | "skills"
-            | "skill_repos"
-            | "profiles"
-            | "settings"
-            | "proxy_config"
+        "mcp_servers" | "prompts" | "skills" | "skill_repos" | "skill_groups" | "settings"
     )
 }
 
@@ -539,15 +529,12 @@ mod tests {
     #[test]
     fn auto_sync_table_filter_covers_shared_configuration() {
         for table in [
-            "providers",
-            "provider_endpoints",
             "mcp_servers",
             "prompts",
             "skills",
             "skill_repos",
-            "profiles",
+            "skill_groups",
             "settings",
-            "proxy_config",
         ] {
             assert!(
                 should_trigger_auto_sync_for_table(table),
@@ -555,12 +542,18 @@ mod tests {
             );
         }
 
-        assert!(should_trigger_auto_sync_for_table("  PROFILES  "));
+        assert!(should_trigger_auto_sync_for_table("  SKILL_GROUPS  "));
         for table in [
+            "providers",
+            "provider_endpoints",
+            "profiles",
+            "proxy_config",
             "proxy_request_logs",
             "provider_health",
             "session_log_sync",
             "model_pricing",
+            "skill_usage_events",
+            "projects",
         ] {
             assert!(
                 !should_trigger_auto_sync_for_table(table),

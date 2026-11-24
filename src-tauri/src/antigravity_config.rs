@@ -53,3 +53,58 @@ pub fn data_dir() -> PathBuf {
 pub fn mcp_config_path() -> PathBuf {
     config_dir().join("mcp_config.json")
 }
+
+/// All Antigravity `brain` directories to scan:
+/// 1. Standard/override `data_dir()/brain` (`~/.gemini/antigravity/brain`)
+/// 2. T3 Code isolated provider sessions (`~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain`)
+pub fn all_brain_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![data_dir().join("brain")];
+    for dir in t3_brain_dirs(&crate::config::get_home_dir()) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+fn t3_brain_dirs(home: &std::path::Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let t3_providers = home
+        .join(".t3")
+        .join("userdata")
+        .join("providers")
+        .join("antigravity");
+    if let Ok(entries) = std::fs::read_dir(&t3_providers) {
+        for entry in entries.flatten() {
+            let brain = entry.path().join("antigravity-acp").join("brain");
+            if brain.is_dir() && !dirs.contains(&brain) {
+                dirs.push(brain);
+            }
+        }
+    }
+    dirs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::t3_brain_dirs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn all_brain_dirs_includes_t3_provider_brain_dirs() {
+        let temp = TempDir::new().unwrap();
+        let t3_brain = temp
+            .path()
+            .join(".t3")
+            .join("userdata")
+            .join("providers")
+            .join("antigravity")
+            .join("hash-123")
+            .join("antigravity-acp")
+            .join("brain");
+        std::fs::create_dir_all(&t3_brain).unwrap();
+
+        let dirs = t3_brain_dirs(temp.path());
+        assert!(dirs.contains(&t3_brain));
+    }
+}

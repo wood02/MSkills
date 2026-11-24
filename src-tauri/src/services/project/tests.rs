@@ -685,13 +685,13 @@ fn db_only_sql_restore_preserves_skills_and_projects() {
         .set_current_skill_group_id("claude", Some("local-group-1"))
         .unwrap();
 
-    // 从另一台机器导出含不同 skill 与不同 provider 的 SQL
+    // 从另一台机器导出含不同 skill 与不同 prompt 的 SQL
     let source = Database::memory().unwrap();
     {
         let conn = source.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO providers (id, app_type, name, settings_config, meta)
-             VALUES ('restored-p', 'claude', 'Restored Provider', '{}', '{}')",
+            "INSERT INTO prompts (id, app_type, name, content, enabled, sort_order)
+             VALUES ('restored-prompt', 'claude', 'Restored Prompt', 'hello', 1, 0)",
             [],
         )
         .unwrap();
@@ -717,7 +717,7 @@ fn db_only_sql_restore_preserves_skills_and_projects() {
 
     target.import_sql_string(&sql).unwrap();
 
-    // Provider 已恢复，但本机 skill/project/group state 保留
+    // Prompt 已恢复，但本机 skill/project/group state 保留
     assert!(target
         .get_installed_skill(&local_skill.id)
         .unwrap()
@@ -734,8 +734,16 @@ fn db_only_sql_restore_preserves_skills_and_projects() {
             .as_deref(),
         Some("local-group-1")
     );
-    let providers = target.get_all_providers("claude").unwrap();
-    assert!(providers.contains_key("restored-p"));
+    let count: i64 = {
+        let conn = target.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM prompts WHERE id = 'restored-prompt' AND app_type = 'claude'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count, 1);
 }
 
 #[test]

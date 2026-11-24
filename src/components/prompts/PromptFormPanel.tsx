@@ -63,7 +63,7 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
     savingRef.current = true;
     setSaving(true);
     try {
-      const id = editingId || `prompt-${Date.now()}`;
+      const id = editingId || `rule-${Date.now()}`;
       const timestamp = Math.floor(Date.now() / 1000);
       const prompt: Prompt = {
         id,

@@ -25,12 +25,11 @@ import {
   ChevronsDownUp,
 } from "lucide-react";
 import {
-  piKeys,
   useDeleteSessionMutation,
   useSessionMessagesQuery,
   useSessionsQuery,
 } from "@/lib/query";
-import { piApi, sessionsApi } from "@/lib/api";
+import { sessionsApi } from "@/lib/api";
 import type { SessionMeta } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -199,8 +198,8 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   const { data, isLoading, refetch } = useSessionsQuery();
   const sessions = data ?? [];
   const piSessionDiscovery = useQuery({
-    queryKey: piKeys.sessionDiscovery,
-    queryFn: () => piApi.getSessionDiscovery(),
+    queryKey: ["pi", "sessionDiscovery"],
+    queryFn: () => sessionsApi.getPiSessionDiscovery(),
     enabled: appId === "pi",
     staleTime: 30 * 1000,
   });

@@ -340,6 +340,13 @@ describe("UnifiedSkillsPanel", () => {
       screen
         .getAllByText(/^(Alpha|beta|Gamma|Zeta)$/)
         .map((element) => element.textContent);
+    expect(names()).toEqual(["beta", "Zeta", "Alpha", "Gamma"]);
+    await user.click(
+      screen.getByRole("combobox", { name: "skills.usage.sort" }),
+    );
+    await user.click(
+      screen.getByRole("option", { name: "skills.usage.sortName" }),
+    );
     expect(names()).toEqual(["Alpha", "beta", "Gamma", "Zeta"]);
     await user.click(
       screen.getByRole("combobox", { name: "skills.usage.sort" }),

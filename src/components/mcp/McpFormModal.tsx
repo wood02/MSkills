@@ -1,14 +1,27 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { Save, Plus, AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  Activity,
+  Save,
+  Plus,
+  AlertCircle,
+  Check,
+  ChevronRight,
+  Loader2,
+  Search,
+  Wand2,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import JsonEditor from "@/components/JsonEditor";
 import type { AppId } from "@/lib/api/types";
-import { McpServer, McpServerSpec } from "@/types";
+import { McpServer, McpServerSpec, McpTestResult, VisibleApps } from "@/types";
+import { mcpApi } from "@/lib/api/mcp";
 import { mcpPresets, getMcpPresetWithDescription } from "@/config/mcpPresets";
+import { APP_ICON_MAP, MCP_APP_IDS, type McpAppId } from "@/config/appConfig";
 import McpWizardModal from "./McpWizardModal";
 import {
   extractErrorMessage,
@@ -20,10 +33,18 @@ import {
   mcpServerToToml,
 } from "@/utils/tomlUtils";
 import { normalizeTomlText } from "@/utils/textNormalization";
-import { parseSmartMcpJson } from "@/utils/formatters";
+import { formatJSON, parseSmartMcpJson } from "@/utils/formatters";
 import { useMcpValidation } from "./useMcpValidation";
-import { useUpsertMcpServer } from "@/hooks/useMcp";
+import {
+  clearMcpHealthResult,
+  setMcpHealthResult,
+  useMcpHealth,
+  useUpsertMcpServer,
+} from "@/hooks/useMcp";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
+import { SkillMarkdownPreview } from "@/components/skills/SkillMarkdownPreview";
+import { getMcpTagBadgeClass } from "@/utils/mcpTags";
+import { cn } from "@/lib/utils";
 
 interface McpFormModalProps {
   editingId?: string;
@@ -31,8 +52,10 @@ interface McpFormModalProps {
   onSave: () => Promise<void>;
   onClose: () => void;
   existingIds?: string[];
+  existingTags?: string[];
   defaultFormat?: "json" | "toml";
   defaultEnabledApps?: AppId[];
+  visibleApps?: VisibleApps;
 }
 
 const McpFormModal: React.FC<McpFormModalProps> = ({
@@ -41,14 +64,32 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   onSave,
   onClose,
   existingIds = [],
+  existingTags = [],
   defaultFormat = "json",
   defaultEnabledApps = ["claude", "codex", "gemini", "grokbuild"],
+  visibleApps,
 }) => {
   const { t } = useTranslation();
   const { formatTomlError, validateTomlConfig, validateJsonConfig } =
     useMcpValidation();
 
   const upsertMutation = useUpsertMcpServer();
+  const { results: cachedHealthResults } = useMcpHealth();
+
+  const existingAllTags = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const tag of existingTags) {
+      const trimmed = tag.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(trimmed);
+      }
+    }
+    return list.sort((a, b) => a.localeCompare(b));
+  }, [existingTags]);
 
   const [formId, setFormId] = useState(
     () => editingId || initialData?.id || "",
@@ -109,17 +150,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     isEditing ? hasAdditionalInfo : false,
   );
 
-  const useTomlFormat = useMemo(() => {
-    if (initialData?.server) {
-      return defaultFormat === "toml";
-    }
-    return defaultFormat === "toml";
-  }, [defaultFormat, initialData]);
+  const useToml = defaultFormat === "toml";
 
   const [formConfig, setFormConfig] = useState(() => {
     const spec = initialData?.server;
     if (!spec) return "";
-    if (useTomlFormat) {
+    if (useToml) {
       return mcpServerToToml(spec);
     }
     return JSON.stringify(spec, null, 2);
@@ -128,9 +164,25 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   const [configError, setConfigError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = React.useRef(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<McpTestResult | null>(() =>
+    editingId ? (cachedHealthResults[editingId] ?? null) : null,
+  );
+  const [hasTestedInModal, setHasTestedInModal] = useState(false);
+  const [isResultStale, setIsResultStale] = useState(false);
+  const [toolFilter, setToolFilter] = useState("");
+  const testRunIdRef = React.useRef<string | null>(null);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [idError, setIdError] = useState("");
   const [isDarkMode, setIsDarkMode] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (testRunIdRef.current) {
+        void mcpApi.cancelTest(testRunIdRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setIsDarkMode(document.documentElement.classList.contains("dark"));
@@ -147,7 +199,16 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  const useToml = useTomlFormat;
+  const visibleAppIds = useMemo<McpAppId[]>(() => {
+    if (!visibleApps) return MCP_APP_IDS;
+    const filtered = MCP_APP_IDS.filter((app) => {
+      if (enabledApps[app]) return true;
+      return app === "claude"
+        ? visibleApps.claude || visibleApps["claude-desktop"]
+        : Boolean(visibleApps[app]);
+    });
+    return filtered.length > 0 ? filtered : MCP_APP_IDS;
+  }, [visibleApps, enabledApps]);
 
   const wizardInitialSpec = useMemo(() => {
     const fallback = initialData?.server;
@@ -174,6 +235,17 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     }
   }, [formConfig, initialData, useToml]);
 
+  const detectedTransport = useMemo(() => {
+    const specType = wizardInitialSpec?.type;
+    if (specType === "http" || specType === "sse") {
+      return specType.toUpperCase();
+    }
+    if (wizardInitialSpec?.url && !wizardInitialSpec?.command) {
+      return "HTTP";
+    }
+    return "STDIO";
+  }, [wizardInitialSpec]);
+
   const [selectedPreset, setSelectedPreset] = useState<number | null>(
     isEditing ? null : -1,
   );
@@ -193,6 +265,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     let i = 1;
     while (existingIds.includes(`${candidate}-${i}`)) i++;
     return `${candidate}-${i}`;
+  };
+
+  const markConfigMutated = () => {
+    if (testResult) {
+      setIsResultStale(true);
+    }
   };
 
   const applyPreset = (index: number) => {
@@ -218,6 +296,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       setConfigError(validateJsonConfig(json));
     }
     setSelectedPreset(index);
+    markConfigMutated();
   };
 
   const applyCustom = () => {
@@ -230,11 +309,13 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     setFormTags("");
     setFormConfig("");
     setConfigError("");
+    markConfigMutated();
   };
 
   const handleConfigChange = (value: string) => {
     const nextValue = useToml ? normalizeTomlText(value) : value;
     setFormConfig(nextValue);
+    markConfigMutated();
 
     if (useToml) {
       const err = validateTomlConfig(nextValue);
@@ -277,8 +358,31 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     }
   };
 
+  const handleFormatConfig = () => {
+    if (useToml || !formConfig.trim()) return;
+    try {
+      const formatted = formatJSON(formConfig);
+      setFormConfig(formatted);
+      setConfigError(validateJsonConfig(formatted));
+      toast.success(t("common.formatSuccess", { defaultValue: "格式化成功" }), {
+        closeButton: true,
+      });
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      toast.error(
+        t("common.formatError", {
+          defaultValue: "格式化失败：{{error}}",
+          error: errorMessage,
+        }),
+      );
+    }
+  };
+
   const handleWizardApply = (title: string, json: string) => {
-    setFormId(title);
+    if (!isEditing) {
+      setFormId(title);
+    }
     if (!formName.trim()) {
       setFormName(title);
     }
@@ -288,12 +392,119 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
         const toml = mcpServerToToml(server);
         setFormConfig(toml);
         setConfigError(validateTomlConfig(toml));
-      } catch (e: any) {
+      } catch {
         setConfigError(t("mcp.error.jsonInvalid"));
       }
     } else {
       setFormConfig(json);
       setConfigError(validateJsonConfig(json));
+    }
+    markConfigMutated();
+  };
+
+  const parseDraftSpec = (): McpServerSpec | null => {
+    if (useToml) {
+      const tomlError = validateTomlConfig(formConfig);
+      setConfigError(tomlError);
+      if (tomlError) {
+        toast.error(t("mcp.error.tomlInvalid"), { duration: 3000 });
+        return null;
+      }
+
+      if (!formConfig.trim()) {
+        return {
+          type: "stdio",
+          command: "",
+          args: [],
+        };
+      }
+      try {
+        return tomlToMcpServer(formConfig);
+      } catch (e: any) {
+        const msg = e?.message || String(e);
+        setConfigError(formatTomlError(msg));
+        toast.error(t("mcp.error.tomlInvalid"), { duration: 4000 });
+        return null;
+      }
+    }
+
+    if (!formConfig.trim()) {
+      return {
+        type: "stdio",
+        command: "",
+        args: [],
+      };
+    }
+    try {
+      const result = parseSmartMcpJson(formConfig);
+      return result.config as McpServerSpec;
+    } catch (e: any) {
+      const errorMessage = e?.message || String(e);
+      setConfigError(t("mcp.error.jsonInvalid") + ": " + errorMessage);
+      toast.error(t("mcp.error.jsonInvalid"), { duration: 4000 });
+      return null;
+    }
+  };
+
+  const validateSpecRequiredFields = (serverSpec: McpServerSpec): boolean => {
+    if (serverSpec?.type === "stdio" && !serverSpec?.command?.trim()) {
+      toast.error(t("mcp.error.commandRequired"), { duration: 3000 });
+      return false;
+    }
+    if (
+      (serverSpec?.type === "http" || serverSpec?.type === "sse") &&
+      !serverSpec?.url?.trim()
+    ) {
+      toast.error(t("mcp.wizard.urlRequired"), { duration: 3000 });
+      return false;
+    }
+    return true;
+  };
+
+  const handleCancelTest = async () => {
+    const activeId = testRunIdRef.current;
+    testRunIdRef.current = null;
+    setTesting(false);
+    if (activeId) {
+      await mcpApi.cancelTest(activeId);
+    }
+  };
+
+  const handleTestSpec = async () => {
+    if (testing) return;
+    const serverSpec = parseDraftSpec();
+    if (!serverSpec || !validateSpecRequiredFields(serverSpec)) {
+      return;
+    }
+
+    const testId = `form:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    testRunIdRef.current = testId;
+    setTesting(true);
+    setToolFilter("");
+    try {
+      const result = await mcpApi.testSpec(serverSpec, testId);
+      if (testRunIdRef.current === testId) {
+        setTestResult(result);
+        setHasTestedInModal(true);
+        setIsResultStale(false);
+      }
+    } catch (error: any) {
+      if (testRunIdRef.current === testId) {
+        setTestResult({
+          status: "failed",
+          transport: serverSpec.type ?? "stdio",
+          latencyMs: 0,
+          checkedAt: Date.now(),
+          errorSummary: extractErrorMessage(error) || String(error),
+        });
+        setHasTestedInModal(true);
+        setIsResultStale(false);
+      }
+    } finally {
+      if (testRunIdRef.current === testId) {
+        testRunIdRef.current = null;
+        setTesting(false);
+      }
     }
   };
 
@@ -311,61 +522,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       return;
     }
 
-    let serverSpec: McpServerSpec;
-
-    if (useToml) {
-      const tomlError = validateTomlConfig(formConfig);
-      setConfigError(tomlError);
-      if (tomlError) {
-        toast.error(t("mcp.error.tomlInvalid"), { duration: 3000 });
-        return;
-      }
-
-      if (!formConfig.trim()) {
-        serverSpec = {
-          type: "stdio",
-          command: "",
-          args: [],
-        };
-      } else {
-        try {
-          serverSpec = tomlToMcpServer(formConfig);
-        } catch (e: any) {
-          const msg = e?.message || String(e);
-          setConfigError(formatTomlError(msg));
-          toast.error(t("mcp.error.tomlInvalid"), { duration: 4000 });
-          return;
-        }
-      }
-    } else {
-      if (!formConfig.trim()) {
-        serverSpec = {
-          type: "stdio",
-          command: "",
-          args: [],
-        };
-      } else {
-        try {
-          const result = parseSmartMcpJson(formConfig);
-          serverSpec = result.config as McpServerSpec;
-        } catch (e: any) {
-          const errorMessage = e?.message || String(e);
-          setConfigError(t("mcp.error.jsonInvalid") + ": " + errorMessage);
-          toast.error(t("mcp.error.jsonInvalid"), { duration: 4000 });
-          return;
-        }
-      }
-    }
-
-    if (serverSpec?.type === "stdio" && !serverSpec?.command?.trim()) {
-      toast.error(t("mcp.error.commandRequired"), { duration: 3000 });
-      return;
-    }
-    if (
-      (serverSpec?.type === "http" || serverSpec?.type === "sse") &&
-      !serverSpec?.url?.trim()
-    ) {
-      toast.error(t("mcp.wizard.urlRequired"), { duration: 3000 });
+    const serverSpec = parseDraftSpec();
+    if (!serverSpec || !validateSpecRequiredFields(serverSpec)) {
       return;
     }
 
@@ -415,6 +573,11 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       }
 
       await upsertMutation.mutateAsync(entry);
+      if (testResult && !isResultStale && hasTestedInModal) {
+        setMcpHealthResult(trimmedId, testResult);
+      } else if (isResultStale) {
+        clearMcpHealthResult(trimmedId);
+      }
       toast.success(t("common.success"), { closeButton: true });
       await onSave();
     } catch (error: any) {
@@ -437,364 +600,406 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       <FullScreenPanel
         isOpen={true}
         title={getFormTitle()}
+        headerExtra={
+          <span className="inline-flex items-center rounded border border-border-default bg-muted/70 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+            {detectedTransport}
+          </span>
+        }
+        fullBleedContent={true}
         onClose={() => {
           if (!savingRef.current) onClose();
         }}
+        footerLeft={
+          testing ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleCancelTest}
+              className="gap-1.5"
+            >
+              <X size={14} />
+              {t("mcp.health.cancelTest")}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleTestSpec}
+              disabled={saving}
+              className="gap-1.5"
+            >
+              <Activity size={14} />
+              {testResult
+                ? t("mcp.health.retest")
+                : t("mcp.health.testConnection")}
+            </Button>
+          )
+        }
         footer={
-          <Button
-            type="button"
-            onClick={handleSubmit}
-            disabled={saving || (!isEditing && !!idError)}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isEditing ? <Save size={16} /> : <Plus size={16} />}
-            {saving
-              ? t("common.saving")
-              : isEditing
-                ? t("common.save")
-                : t("common.add")}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                if (!savingRef.current) onClose();
+              }}
+              disabled={saving}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSubmit}
+              disabled={saving || (!isEditing && !!idError)}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed gap-1.5"
+            >
+              {isEditing ? <Save size={15} /> : <Plus size={15} />}
+              {saving
+                ? t("common.saving")
+                : isEditing
+                  ? t("common.save")
+                  : t("common.add")}
+            </Button>
+          </>
         }
       >
-        <div className="flex flex-col h-full gap-6">
-          {/* 上半部分：表单字段 */}
-          <div className="glass rounded-xl p-6 border border-white/10 space-y-6 flex-shrink-0">
-            {/* 预设选择（仅新增时展示） */}
-            {!isEditing && (
-              <div>
-                <label className="block text-sm font-medium text-foreground mb-3">
-                  {t("mcp.presets.title")}
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={applyCustom}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      selectedPreset === -1
-                        ? "bg-emerald-500 text-white dark:bg-emerald-600"
-                        : "bg-accent text-muted-foreground hover:bg-accent/80"
-                    }`}
+        <div className="flex flex-1 min-h-0 flex-col overflow-y-auto md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
+          {/* 左栏：紧凑基础信息 + 吃满剩余高度的编辑器 */}
+          <div className="flex shrink-0 flex-col md:min-h-0 md:overflow-y-auto md:border-r md:border-border-default">
+            <div className="border-b border-border-default px-6 py-4 space-y-3.5 flex-shrink-0">
+              {/* 预设选择（仅新增时展示） */}
+              {!isEditing && (
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground mb-2">
+                    {t("mcp.presets.title")}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={applyCustom}
+                      className={cn(
+                        "inline-flex items-center px-3 py-1 rounded-md text-xs font-medium transition-colors border",
+                        selectedPreset === -1
+                          ? "border-primary/40 bg-primary/10 text-primary"
+                          : "border-border-default bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      {t("presetSelector.custom")}
+                    </button>
+                    {mcpPresets.map((preset, idx) => {
+                      const descriptionKey = `mcp.presets.${preset.id}.description`;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => applyPreset(idx)}
+                          className={cn(
+                            "inline-flex items-center px-3 py-1 rounded-md text-xs font-medium transition-colors border",
+                            selectedPreset === idx
+                              ? "border-primary/40 bg-primary/10 text-primary"
+                              : "border-border-default bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+                          )}
+                          title={t(descriptionKey)}
+                        >
+                          {preset.id}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* ID 与 显示名称 并排双列 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="mcp-form-id"
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      {t("mcp.form.title")}{" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    {!isEditing && idError && (
+                      <span className="text-[11px] text-red-500 dark:text-red-400">
+                        {idError}
+                      </span>
+                    )}
+                  </div>
+                  <Input
+                    id="mcp-form-id"
+                    type="text"
+                    placeholder={t("mcp.form.titlePlaceholder")}
+                    value={formId}
+                    onChange={(e) => handleIdChange(e.target.value)}
+                    disabled={isEditing}
+                    className={cn("h-8 text-sm", isEditing && "font-mono")}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="mcp-form-name"
+                    className="block text-xs font-medium text-muted-foreground mb-1.5"
                   >
-                    {t("presetSelector.custom")}
-                  </button>
-                  {mcpPresets.map((preset, idx) => {
-                    const descriptionKey = `mcp.presets.${preset.id}.description`;
+                    {t("mcp.form.name")}
+                  </label>
+                  <Input
+                    id="mcp-form-name"
+                    type="text"
+                    placeholder={t("mcp.form.namePlaceholder")}
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="h-8 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* 启用到哪些应用（品牌图标芯片 + 跟随 visibleApps） */}
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground mb-2">
+                  {t("mcp.form.enabledApps")}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {visibleAppIds.map((app) => {
+                    const checked = Boolean(enabledApps[app]);
+                    const appMeta = APP_ICON_MAP[app];
+                    const checkboxId = `enable-${app}`;
                     return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => applyPreset(idx)}
-                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                          selectedPreset === idx
-                            ? "bg-emerald-500 text-white dark:bg-emerald-600"
-                            : "bg-accent text-muted-foreground hover:bg-accent/80"
-                        }`}
-                        title={t(descriptionKey)}
+                      <div
+                        key={app}
+                        onClick={() =>
+                          setEnabledApps((prev) => ({
+                            ...prev,
+                            [app]: !Boolean(prev[app]),
+                          }))
+                        }
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors",
+                          checked
+                            ? "border-primary/45 bg-primary/10 text-foreground"
+                            : "border-border-default bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                        )}
                       >
-                        {preset.id}
-                      </button>
+                        <Checkbox
+                          id={checkboxId}
+                          checked={checked}
+                          onClick={(e) => e.stopPropagation()}
+                          onCheckedChange={(next: boolean) =>
+                            setEnabledApps((prev) => ({
+                              ...prev,
+                              [app]: Boolean(next),
+                            }))
+                          }
+                          className="sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "pointer-events-none inline-flex items-center justify-center transition-opacity",
+                            checked ? "opacity-100" : "opacity-50 grayscale",
+                          )}
+                        >
+                          {appMeta.icon}
+                        </span>
+                        <label
+                          htmlFor={checkboxId}
+                          onClick={(e) => e.stopPropagation()}
+                          className="cursor-pointer select-none"
+                        >
+                          {t(`mcp.unifiedPanel.apps.${app}`)}
+                        </label>
+                        {checked && (
+                          <Check
+                            aria-hidden="true"
+                            className="pointer-events-none h-3 w-3 text-primary"
+                          />
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               </div>
-            )}
 
-            {/* ID (标题) */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="block text-sm font-medium text-foreground">
-                  {t("mcp.form.title")} <span className="text-red-500">*</span>
-                </label>
-                {!isEditing && idError && (
-                  <span className="text-xs text-red-500 dark:text-red-400">
-                    {idError}
-                  </span>
-                )}
-              </div>
-              <Input
-                type="text"
-                placeholder={t("mcp.form.titlePlaceholder")}
-                value={formId}
-                onChange={(e) => handleIdChange(e.target.value)}
-                disabled={isEditing}
-              />
-            </div>
-
-            {/* Name */}
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-2">
-                {t("mcp.form.name")}
-              </label>
-              <Input
-                type="text"
-                placeholder={t("mcp.form.namePlaceholder")}
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-              />
-            </div>
-
-            {/* 启用到哪些应用 */}
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-3">
-                {t("mcp.form.enabledApps")}
-              </label>
-              <div className="flex flex-wrap gap-4">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-claude"
-                    checked={enabledApps.claude}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, claude: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-claude"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.claude")}
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-codex"
-                    checked={enabledApps.codex}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, codex: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-codex"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.codex")}
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-gemini"
-                    checked={enabledApps.gemini}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, gemini: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-gemini"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.gemini")}
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-antigravity"
-                    checked={enabledApps.antigravity}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, antigravity: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-antigravity"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.antigravity", {
-                      defaultValue: "Antigravity",
-                    })}
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-grokbuild"
-                    checked={enabledApps.grokbuild}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, grokbuild: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-grokbuild"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.grokbuild")}
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-opencode"
-                    checked={enabledApps.opencode}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, opencode: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-opencode"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.opencode")}
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-hermes"
-                    checked={enabledApps.hermes}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, hermes: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-hermes"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.hermes")}
-                  </label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-mcode"
-                    checked={enabledApps.mcode}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, mcode: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-mcode"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.mcode")}
-                  </label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="enable-dsh"
-                    checked={enabledApps.dsh}
-                    onCheckedChange={(checked: boolean) =>
-                      setEnabledApps({ ...enabledApps, dsh: checked })
-                    }
-                  />
-                  <label
-                    htmlFor="enable-dsh"
-                    className="text-sm text-foreground cursor-pointer select-none"
-                  >
-                    {t("mcp.unifiedPanel.apps.dsh")}
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* 可折叠的附加信息按钮 */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowMetadata(!showMetadata)}
-                className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                {showMetadata ? (
-                  <ChevronUp size={16} />
-                ) : (
-                  <ChevronDown size={16} />
-                )}
-                {t("mcp.form.additionalInfo")}
-              </button>
-            </div>
-
-            {/* 附加信息区域（可折叠） */}
-            {showMetadata && (
-              <>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">
-                    {t("mcp.form.description")}
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder={t("mcp.form.descriptionPlaceholder")}
-                    value={formDescription}
-                    onChange={(e) => setFormDescription(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">
-                    {t("mcp.form.tags")}
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder={t("mcp.form.tagsPlaceholder")}
-                    value={formTags}
-                    onChange={(e) => setFormTags(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">
-                    {t("mcp.form.homepage")}
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder={t("mcp.form.homepagePlaceholder")}
-                    value={formHomepage}
-                    onChange={(e) => setFormHomepage(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">
-                    {t("mcp.form.docs")}
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder={t("mcp.form.docsPlaceholder")}
-                    value={formDocs}
-                    onChange={(e) => setFormDocs(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* 下半部分：JSON 配置编辑器 - 自适应剩余高度 */}
-          <div className="glass rounded-xl p-6 border border-white/10 flex flex-col flex-1 min-h-0">
-            <div className="flex items-center justify-between mb-4 flex-shrink-0">
-              <label className="text-sm font-medium text-foreground">
-                {useToml ? t("mcp.form.tomlConfig") : t("mcp.form.jsonConfig")}
-              </label>
-              {(isEditing || selectedPreset === -1) && (
+              {/* 附加信息折叠区 */}
+              <div>
                 <button
                   type="button"
-                  onClick={() => setIsWizardOpen(true)}
-                  className="text-sm text-blue-500 dark:text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 transition-colors"
+                  onClick={() => setShowMetadata((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  {t("mcp.form.useWizard")}
+                  <ChevronRight
+                    size={13}
+                    className={cn(
+                      "transition-transform duration-150",
+                      showMetadata && "rotate-90",
+                    )}
+                  />
+                  {t("mcp.form.additionalInfo")}
                 </button>
-              )}
-            </div>
-            <div className="flex-1 min-h-0 flex flex-col">
-              <div className="flex-1 min-h-0">
-                <JsonEditor
-                  value={formConfig}
-                  onChange={handleConfigChange}
-                  placeholder={
-                    useToml
-                      ? t("mcp.form.tomlPlaceholder")
-                      : t("mcp.form.jsonPlaceholder")
-                  }
-                  darkMode={isDarkMode}
-                  rows={12}
-                  showValidation={!useToml}
-                  language={useToml ? "javascript" : "json"}
-                  height="100%"
-                />
+
+                {showMetadata && (
+                  <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-muted-foreground mb-1">
+                        {t("mcp.form.description")}
+                      </label>
+                      <Input
+                        type="text"
+                        placeholder={t("mcp.form.descriptionPlaceholder")}
+                        value={formDescription}
+                        onChange={(e) => setFormDescription(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-muted-foreground mb-1">
+                        {t("mcp.form.tags")}
+                      </label>
+                      <Input
+                        type="text"
+                        placeholder={t("mcp.form.tagsPlaceholder")}
+                        value={formTags}
+                        onChange={(e) => setFormTags(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                      {existingAllTags.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {existingAllTags.map((tag) => {
+                            const currentTags = formTags
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            const isActive = currentTags.some(
+                              (tItem) =>
+                                tItem.toLowerCase() === tag.toLowerCase(),
+                            );
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => {
+                                  const next = isActive
+                                    ? currentTags.filter(
+                                        (tItem) =>
+                                          tItem.toLowerCase() !==
+                                          tag.toLowerCase(),
+                                      )
+                                    : [...currentTags, tag];
+                                  setFormTags(next.join(", "));
+                                }}
+                                className={cn(
+                                  "inline-flex h-[19px] items-center rounded-[5px] border px-1.5 text-[10.5px] font-medium transition-all",
+                                  getMcpTagBadgeClass(tag),
+                                  isActive
+                                    ? "ring-1 ring-current opacity-100"
+                                    : "opacity-75 hover:opacity-100",
+                                )}
+                              >
+                                {isActive ? "✓ " : "+ "}#{tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-muted-foreground mb-1">
+                        {t("mcp.form.homepage")}
+                      </label>
+                      <Input
+                        type="text"
+                        placeholder={t("mcp.form.homepagePlaceholder")}
+                        value={formHomepage}
+                        onChange={(e) => setFormHomepage(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-muted-foreground mb-1">
+                        {t("mcp.form.docs")}
+                      </label>
+                      <Input
+                        type="text"
+                        placeholder={t("mcp.form.docsPlaceholder")}
+                        value={formDocs}
+                        onChange={(e) => setFormDocs(e.target.value)}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
-              {configError && (
-                <div className="flex items-center gap-2 mt-2 text-red-500 dark:text-red-400 text-sm flex-shrink-0">
-                  <AlertCircle size={16} />
-                  <span>{configError}</span>
-                </div>
-              )}
             </div>
+
+            {/* 编辑器区域：占满左栏全部剩余高度 */}
+            <div className="flex flex-1 min-h-[220px] flex-col px-6 py-4 gap-2">
+              <div className="flex items-center justify-between gap-2 flex-shrink-0">
+                <label className="text-xs font-semibold text-foreground">
+                  {useToml
+                    ? t("mcp.form.tomlConfig")
+                    : t("mcp.form.jsonConfig")}
+                </label>
+                <div className="flex items-center gap-1">
+                  {!useToml && (
+                    <button
+                      type="button"
+                      onClick={handleFormatConfig}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      {t("common.format", { defaultValue: "格式化" })}
+                    </button>
+                  )}
+                  {(isEditing || selectedPreset === -1) && (
+                    <button
+                      type="button"
+                      onClick={() => setIsWizardOpen(true)}
+                      className="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 transition-colors"
+                    >
+                      {t("mcp.form.useWizard")}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex-1 min-h-0 flex flex-col">
+                <div className="flex-1 min-h-0">
+                  <JsonEditor
+                    value={formConfig}
+                    onChange={handleConfigChange}
+                    placeholder={
+                      useToml
+                        ? t("mcp.form.tomlPlaceholder")
+                        : t("mcp.form.jsonPlaceholder")
+                    }
+                    darkMode={isDarkMode}
+                    rows={12}
+                    showValidation={!useToml}
+                    language={useToml ? "javascript" : "json"}
+                    height="100%"
+                    hideFormatButton={true}
+                  />
+                </div>
+                {configError && (
+                  <div className="flex items-center gap-1.5 mt-2 text-red-500 dark:text-red-400 text-xs flex-shrink-0">
+                    <AlertCircle size={14} className="shrink-0" />
+                    <span>{configError}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 右栏：常驻实时诊断与工具检视器（第二层中性底面，与左栏清晰区分） */}
+          <div className="flex shrink-0 flex-col bg-muted/55 dark:bg-zinc-900/50 border-t md:border-t-0 md:min-h-0 md:overflow-hidden border-border-default">
+            <McpInspectorPane
+              testing={testing}
+              result={testResult}
+              isStale={isResultStale}
+              toolFilter={toolFilter}
+              onToolFilterChange={setToolFilter}
+              onTriggerTest={handleTestSpec}
+            />
           </div>
         </div>
       </FullScreenPanel>
@@ -807,6 +1012,390 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
         initialTitle={formId}
         initialServer={wizardInitialSpec}
       />
+    </>
+  );
+};
+
+interface McpInspectorPaneProps {
+  testing: boolean;
+  result: McpTestResult | null;
+  isStale: boolean;
+  toolFilter: string;
+  onToolFilterChange: (value: string) => void;
+  onTriggerTest: () => void;
+}
+
+function getToolSummaryLine(description?: string): string {
+  if (!description) return "";
+  const firstLine =
+    description
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+  return firstLine
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^[-*+]\s+/, "")
+    .replace(/[*_`]/g, "")
+    .trim();
+}
+
+const McpInspectorPane: React.FC<McpInspectorPaneProps> = ({
+  testing,
+  result,
+  isStale,
+  toolFilter,
+  onToolFilterChange,
+  onTriggerTest,
+}) => {
+  const { t } = useTranslation();
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>(
+    {},
+  );
+
+  // 结果刷新时初始化展开策略：<=3 个工具默认全展开，多工具默认紧凑收起
+  useEffect(() => {
+    if (!result || result.status !== "ok") {
+      setExpandedTools({});
+      return;
+    }
+    const tools = result.tools ?? [];
+    if (tools.length <= 3) {
+      const next: Record<string, boolean> = {};
+      for (const tool of tools) {
+        next[tool.name] = true;
+      }
+      setExpandedTools(next);
+    } else {
+      setExpandedTools({});
+    }
+  }, [result]);
+
+  if (testing) {
+    return (
+      <>
+        <div className="border-b border-border-default bg-blue-500/[0.08] px-5 py-3 flex flex-col gap-0.5 flex-shrink-0">
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {t("mcp.health.testingConnection")}
+          </span>
+        </div>
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2.5 text-muted-foreground">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border-default bg-card shadow-sm">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          </div>
+          <p className="text-xs font-medium text-foreground">
+            {t("mcp.health.probing")}
+          </p>
+        </div>
+      </>
+    );
+  }
+
+  if (!result) {
+    return (
+      <>
+        <div className="border-b border-border-default bg-card/70 px-5 py-3 flex-shrink-0">
+          <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/45" />
+            {t("mcp.health.inspectorTitle")}
+          </span>
+        </div>
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2.5 text-muted-foreground">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border-default bg-card shadow-sm">
+            <Activity className="h-4 w-4 text-muted-foreground" />
+          </div>
+          <div className="text-xs font-medium text-foreground">
+            {t("mcp.health.inspectorEmptyTitle")}
+          </div>
+          <p className="max-w-[260px] text-xs leading-relaxed text-muted-foreground">
+            {t("mcp.health.inspectorEmptyHint")}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onTriggerTest}
+            className="mt-1 h-7 bg-card text-xs"
+          >
+            {t("mcp.health.testNow")}
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  if (result.status === "ok") {
+    const tools = result.tools ?? [];
+    const q = toolFilter.trim().toLowerCase();
+    const filteredTools = tools.filter(
+      (tool) =>
+        !q ||
+        tool.name.toLowerCase().includes(q) ||
+        (tool.description?.toLowerCase().includes(q) ?? false) ||
+        (tool.title?.toLowerCase().includes(q) ?? false),
+    );
+    const serverLabel = [result.serverInfo?.name, result.serverInfo?.version]
+      .filter(Boolean)
+      .join("@");
+
+    const allFilteredExpanded =
+      filteredTools.length > 0 &&
+      filteredTools.every((tool) => Boolean(expandedTools[tool.name]));
+
+    const toggleAllFiltered = () => {
+      if (allFilteredExpanded) {
+        setExpandedTools((prev) => {
+          const next = { ...prev };
+          for (const tool of filteredTools) {
+            next[tool.name] = false;
+          }
+          return next;
+        });
+      } else {
+        setExpandedTools((prev) => {
+          const next = { ...prev };
+          for (const tool of filteredTools) {
+            next[tool.name] = true;
+          }
+          return next;
+        });
+      }
+    };
+
+    return (
+      <>
+        <div className="border-b border-border-default bg-card/85 px-4 py-3 flex flex-col gap-1 flex-shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              {t("mcp.health.statusOkShort", {
+                count: result.toolCount ?? tools.length,
+                ms: result.latencyMs,
+              })}
+            </span>
+          </div>
+          {(serverLabel || result.serverInfo?.protocolVersion) && (
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              {[serverLabel, result.serverInfo?.protocolVersion]
+                .filter(Boolean)
+                .join(" · MCP ")}
+            </span>
+          )}
+        </div>
+
+        {isStale && (
+          <div className="border-b border-amber-500/25 bg-amber-500/12 px-4 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 flex-shrink-0">
+            {t("mcp.health.staleResultHint")}
+          </div>
+        )}
+
+        {tools.length > 0 ? (
+          <>
+            <div className="flex items-center gap-2 border-b border-border-default bg-card/55 px-4 py-2.5 flex-shrink-0">
+              <div className="relative flex-1 min-w-0">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={toolFilter}
+                  onChange={(e) => onToolFilterChange(e.target.value)}
+                  placeholder={t("mcp.health.toolFilterPlaceholder")}
+                  className="h-7 pl-7 text-xs bg-card"
+                />
+              </div>
+              <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                {filteredTools.length}/{tools.length}
+              </span>
+              {filteredTools.length > 1 && (
+                <button
+                  type="button"
+                  onClick={toggleAllFiltered}
+                  className="inline-flex h-7 shrink-0 items-center rounded-md border border-border-default bg-card px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                >
+                  {allFilteredExpanded
+                    ? t("mcp.health.collapseAllTools")
+                    : t("mcp.health.expandAllTools")}
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
+              {filteredTools.length === 0 ? (
+                <div className="py-10 text-center text-xs text-muted-foreground">
+                  {t("mcp.health.noMatchingTools")}
+                </div>
+              ) : (
+                filteredTools.map((tool) => {
+                  const isOpen = Boolean(expandedTools[tool.name]);
+                  const params = tool.params ?? [];
+                  const summary = getToolSummaryLine(tool.description);
+
+                  return (
+                    <div
+                      key={tool.name}
+                      className={cn(
+                        "rounded-lg border bg-card transition-all overflow-hidden",
+                        isOpen
+                          ? "border-primary/40 shadow-sm"
+                          : "border-border-default hover:border-foreground/20",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() =>
+                          setExpandedTools((prev) => ({
+                            ...prev,
+                            [tool.name]: !prev[tool.name],
+                          }))
+                        }
+                        className={cn(
+                          "w-full text-left px-3.5 py-2.5 transition-colors",
+                          isOpen ? "bg-muted/35" : "hover:bg-muted/30",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className="font-mono text-[12.5px] font-semibold text-foreground truncate">
+                              {tool.name}
+                            </span>
+                            {tool.title && (
+                              <span className="text-[11px] text-muted-foreground truncate">
+                                {tool.title}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="inline-flex h-5 items-center rounded-md border border-border-default bg-muted/60 px-1.5 text-[10.5px] font-medium text-muted-foreground tabular-nums">
+                              {params.length > 0
+                                ? t("mcp.health.paramsCount", {
+                                    count: params.length,
+                                  })
+                                : t("mcp.health.noParams")}
+                            </span>
+                            <ChevronRight
+                              aria-hidden="true"
+                              className={cn(
+                                "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150",
+                                isOpen && "rotate-90 text-foreground",
+                              )}
+                            />
+                          </div>
+                        </div>
+                        {!isOpen && summary && (
+                          <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                            {summary}
+                          </p>
+                        )}
+                      </button>
+
+                      {isOpen && (
+                        <div className="border-t border-border-default/80 px-3.5 py-3 space-y-2.5">
+                          {params.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-medium text-muted-foreground">
+                                {t("mcp.health.paramsSection")}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {params.map((param) => (
+                                  <span
+                                    key={param.name}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]",
+                                      param.required
+                                        ? "border-primary/35 bg-primary/[0.06] text-foreground"
+                                        : "border-border-default bg-muted/50 text-muted-foreground",
+                                    )}
+                                  >
+                                    <span>
+                                      {param.name}
+                                      {param.required && (
+                                        <span className="text-red-500 ml-0.5">
+                                          *
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="opacity-65">
+                                      : {param.type}
+                                    </span>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {tool.description && (
+                            <SkillMarkdownPreview
+                              content={tool.description}
+                              compact
+                              className="text-xs leading-relaxed text-foreground/85"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="p-6 text-xs text-muted-foreground">
+            {t("mcp.health.noToolsDiscovered")}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const isAuth = result.status === "auth_error";
+  return (
+    <>
+      <div
+        className={cn(
+          "border-b px-5 py-3 flex flex-col gap-0.5 flex-shrink-0",
+          isAuth
+            ? "border-amber-500/25 bg-amber-500/[0.08]"
+            : "border-red-500/25 bg-red-500/[0.08]",
+        )}
+      >
+        <span
+          className={cn(
+            "inline-flex items-center gap-2 text-xs font-semibold tabular-nums",
+            isAuth
+              ? "text-amber-700 dark:text-amber-300"
+              : "text-red-700 dark:text-red-300",
+          )}
+        >
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full",
+              isAuth ? "bg-amber-500" : "bg-red-500",
+            )}
+          />
+          {result.errorSummary || t("mcp.health.statusFailed")}
+        </span>
+        <span className="text-[11px] text-muted-foreground tabular-nums">
+          {t("mcp.health.unsavedHint")} · {result.latencyMs}ms
+        </span>
+      </div>
+
+      {isStale && (
+        <div className="border-b border-amber-500/25 bg-amber-500/10 px-5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300 flex-shrink-0">
+          {t("mcp.health.staleResultHint")}
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto p-5 space-y-3">
+        {result.hint && (
+          <p className="text-xs leading-relaxed text-foreground/85">
+            {result.hint}
+          </p>
+        )}
+        {result.errorDetail && (
+          <pre className="m-0 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-default bg-card p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">
+            {result.errorDetail}
+          </pre>
+        )}
+      </div>
     </>
   );
 };

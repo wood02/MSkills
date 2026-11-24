@@ -2,14 +2,8 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { settingsApi } from "@/lib/api";
-import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
 
-export type ImportStatus =
-  | "idle"
-  | "importing"
-  | "success"
-  | "partial-success"
-  | "error";
+export type ImportStatus = "idle" | "importing" | "success" | "error";
 
 export interface UseImportExportOptions {
   onImportSuccess?: () => void | Promise<void>;
@@ -96,41 +90,25 @@ export function useImportExport(
       }
 
       setBackupId(result.backupId ?? null);
-      // 导入成功后立即触发外部刷新（与 live 同步结果解耦）
-      // - 避免 sync 失败时 UI 不刷新
+      // 导入成功后立即触发外部刷新
       // - 避免依赖 setTimeout（组件卸载会取消）
       void onImportSuccess?.();
 
-      const syncResult = await syncCurrentProvidersLiveSafe();
       const warningText =
         result.warnings && result.warnings.length > 0
           ? result.warnings.join("\n")
           : undefined;
-      if (syncResult.ok) {
-        setStatus("success");
-        toast.success(
-          t("settings.importSuccess", {
-            defaultValue: "配置导入成功",
-          }),
-          {
-            description: warningText,
-            duration: warningText ? 9000 : undefined,
-            closeButton: true,
-          },
-        );
-      } else {
-        console.error(
-          "[useImportExport] Failed to sync live config",
-          syncResult.error,
-        );
-        setStatus("partial-success");
-        toast.warning(
-          t("settings.importPartialSuccess", {
-            defaultValue:
-              "配置已导入，但同步到当前供应商失败。请手动重新选择一次供应商。",
-          }),
-        );
-      }
+      setStatus("success");
+      toast.success(
+        t("settings.importSuccess", {
+          defaultValue: "配置导入成功",
+        }),
+        {
+          description: warningText,
+          duration: warningText ? 9000 : undefined,
+          closeButton: true,
+        },
+      );
     } catch (error) {
       console.error("[useImportExport] Failed to import config", error);
       setStatus("error");

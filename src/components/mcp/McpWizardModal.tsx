@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { Save } from "lucide-react";
+import { Check, Copy, Globe, Radio, Save, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -12,6 +12,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { McpServerSpec } from "@/types";
+import { isWindows } from "@/lib/platform";
+import { cn } from "@/lib/utils";
 
 interface McpWizardModalProps {
   isOpen: boolean;
@@ -21,9 +23,6 @@ interface McpWizardModalProps {
   initialServer?: McpServerSpec;
 }
 
-/**
- * 解析环境变量文本为对象
- */
 const parseEnvText = (text: string): Record<string, string> => {
   const lines = text
     .split("\n")
@@ -41,9 +40,6 @@ const parseEnvText = (text: string): Record<string, string> => {
   return env;
 };
 
-/**
- * 解析headers文本为对象（支持 KEY: VALUE 或 KEY=VALUE）
- */
 const parseHeadersText = (text: string): Record<string, string> => {
   const lines = text
     .split("\n")
@@ -51,7 +47,6 @@ const parseHeadersText = (text: string): Record<string, string> => {
     .filter((l) => l.length > 0);
   const headers: Record<string, string> = {};
   for (const l of lines) {
-    // 支持 KEY: VALUE 或 KEY=VALUE
     const colonIdx = l.indexOf(":");
     const equalIdx = l.indexOf("=");
     let idx = -1;
@@ -69,9 +64,34 @@ const parseHeadersText = (text: string): Record<string, string> => {
   return headers;
 };
 
+const TRANSPORT_OPTIONS: Array<{
+  value: "stdio" | "http" | "sse";
+  labelKey: string;
+  descKey: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  {
+    value: "stdio",
+    labelKey: "mcp.wizard.typeStdio",
+    descKey: "mcp.wizard.typeStdioDesc",
+    icon: Terminal,
+  },
+  {
+    value: "http",
+    labelKey: "mcp.wizard.typeHttp",
+    descKey: "mcp.wizard.typeHttpDesc",
+    icon: Globe,
+  },
+  {
+    value: "sse",
+    labelKey: "mcp.wizard.typeSse",
+    descKey: "mcp.wizard.typeSseDesc",
+    icon: Radio,
+  },
+];
+
 /**
- * MCP 配置向导模态框
- * 帮助用户快速生成 MCP JSON 配置
+ * MCP 配置向导模态框（双栏即时预览）
  */
 const McpWizardModal: React.FC<McpWizardModalProps> = ({
   isOpen,
@@ -85,30 +105,31 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
     "stdio",
   );
   const [wizardTitle, setWizardTitle] = useState("");
-  // stdio 字段
   const [wizardCommand, setWizardCommand] = useState("");
+  const [wizardCwd, setWizardCwd] = useState("");
   const [wizardArgs, setWizardArgs] = useState("");
   const [wizardEnv, setWizardEnv] = useState("");
-  // http 和 sse 字段
   const [wizardUrl, setWizardUrl] = useState("");
   const [wizardHeaders, setWizardHeaders] = useState("");
+  const [copied, setCopied] = useState(false);
 
-  // 生成预览 JSON
   const generatePreview = (): string => {
     const config: McpServerSpec = {
       type: wizardType,
     };
 
     if (wizardType === "stdio") {
-      // stdio 类型必需字段
       config.command = wizardCommand.trim();
 
-      // 可选字段
       if (wizardArgs.trim()) {
         config.args = wizardArgs
           .split("\n")
           .map((s) => s.trim())
           .filter((s) => s.length > 0);
+      }
+
+      if (wizardCwd.trim()) {
+        config.cwd = wizardCwd.trim();
       }
 
       if (wizardEnv.trim()) {
@@ -118,10 +139,8 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
         }
       }
     } else {
-      // http 和 sse 类型必需字段
       config.url = wizardUrl.trim();
 
-      // 可选字段
       if (wizardHeaders.trim()) {
         const headers = parseHeadersText(wizardHeaders);
         if (Object.keys(headers).length > 0) {
@@ -132,6 +151,12 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
 
     return JSON.stringify(config, null, 2);
   };
+
+  const isConfigReady =
+    Boolean(wizardTitle.trim()) &&
+    (wizardType === "stdio"
+      ? Boolean(wizardCommand.trim())
+      : Boolean(wizardUrl.trim()));
 
   const handleApply = () => {
     if (!wizardTitle.trim()) {
@@ -153,21 +178,33 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
   };
 
   const handleClose = () => {
-    // 重置表单
     setWizardType("stdio");
     setWizardTitle("");
     setWizardCommand("");
+    setWizardCwd("");
     setWizardArgs("");
     setWizardEnv("");
     setWizardUrl("");
     setWizardHeaders("");
+    setCopied(false);
     onClose();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && e.metaKey) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       handleApply();
+    }
+  };
+
+  const handleCopyPreview = async () => {
+    try {
+      await navigator.clipboard.writeText(preview);
+      setCopied(true);
+      toast.success(t("mcp.wizard.copiedJson"), { closeButton: true });
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // ignore
     }
   };
 
@@ -197,12 +234,16 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
           : "",
       );
       setWizardCommand("");
+      setWizardCwd("");
       setWizardArgs("");
       setWizardEnv("");
       return;
     }
 
     setWizardCommand(initialServer?.command ?? "");
+    setWizardCwd(
+      typeof initialServer?.cwd === "string" ? initialServer.cwd : "",
+    );
     const argsValue = initialServer?.args;
     setWizardArgs(Array.isArray(argsValue) ? argsValue.join("\n") : "");
     const envCandidate = initialServer?.env;
@@ -219,121 +260,122 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
     );
     setWizardUrl("");
     setWizardHeaders("");
-  }, [isOpen]);
+  }, [isOpen, initialTitle, initialServer]);
 
   const preview = generatePreview();
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent
-        className="max-w-2xl max-h-[90vh] flex flex-col"
+        className="max-w-3xl max-h-[88vh] flex flex-col p-0 gap-0 overflow-hidden"
         zIndex="alert"
       >
-        <DialogHeader className="space-y-3 border-b-0 bg-transparent pb-0">
-          <DialogTitle className="text-lg font-semibold">
+        <DialogHeader className="px-6 py-4 border-b border-border-default space-y-1 flex-shrink-0">
+          <DialogTitle className="text-base font-semibold">
             {t("mcp.wizard.title")}
           </DialogTitle>
+          <p className="text-xs text-muted-foreground">
+            {t("mcp.wizard.hint")}
+          </p>
         </DialogHeader>
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-          {/* Hint */}
-          <div className="rounded-lg border border-border-default bg-gray-100/50 dark:bg-gray-800/50 p-3">
-            <p className="text-sm text-muted-foreground">
-              {t("mcp.wizard.hint")}
-            </p>
-          </div>
-
-          {/* Form Fields */}
-          <div className="space-y-4 min-h-[400px]">
-            {/* Type */}
+        {/* 双栏内容区：左侧表单 / 右侧实时 JSON 预览 */}
+        <div className="flex flex-1 min-h-0 flex-col overflow-y-auto md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
+          <div
+            className="shrink-0 px-6 py-5 space-y-4 md:min-h-0 md:overflow-y-auto md:border-r md:border-border-default"
+            onKeyDown={handleKeyDown}
+          >
+            {/* 传输类型分段切换 */}
             <div>
-              <label className="mb-2 block text-sm font-medium text-foreground">
+              <label className="mb-2 block text-xs font-medium text-muted-foreground">
                 {t("mcp.wizard.type")} <span className="text-red-500">*</span>
               </label>
-              <div className="flex gap-4">
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    value="stdio"
-                    checked={wizardType === "stdio"}
-                    onChange={(e) =>
-                      setWizardType(e.target.value as "stdio" | "http" | "sse")
-                    }
-                    className="w-4 h-4 accent-blue-500"
-                  />
-                  <span className="text-sm text-foreground">
-                    {t("mcp.wizard.typeStdio")}
-                  </span>
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    value="http"
-                    checked={wizardType === "http"}
-                    onChange={(e) =>
-                      setWizardType(e.target.value as "stdio" | "http" | "sse")
-                    }
-                    className="w-4 h-4 accent-blue-500"
-                  />
-                  <span className="text-sm text-foreground">
-                    {t("mcp.wizard.typeHttp")}
-                  </span>
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    value="sse"
-                    checked={wizardType === "sse"}
-                    onChange={(e) =>
-                      setWizardType(e.target.value as "stdio" | "http" | "sse")
-                    }
-                    className="w-4 h-4 accent-blue-500"
-                  />
-                  <span className="text-sm text-foreground">
-                    {t("mcp.wizard.typeSse")}
-                  </span>
-                </label>
+              <div role="radiogroup" className="grid grid-cols-3 gap-2">
+                {TRANSPORT_OPTIONS.map(
+                  ({ value, labelKey, descKey, icon: Icon }) => {
+                    const selected = wizardType === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setWizardType(value)}
+                        className={cn(
+                          "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors",
+                          selected
+                            ? "border-primary/50 bg-primary/10 text-foreground"
+                            : "border-border-default bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide">
+                          <Icon
+                            className={cn(
+                              "h-3.5 w-3.5",
+                              selected
+                                ? "text-primary"
+                                : "text-muted-foreground",
+                            )}
+                          />
+                          {t(labelKey)}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {t(descKey)}
+                        </span>
+                      </button>
+                    );
+                  },
+                )}
               </div>
             </div>
 
-            {/* Title */}
+            {/* ID */}
             <div>
-              <label className="mb-1 block text-sm font-medium text-foreground">
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 {t("mcp.form.title")} <span className="text-red-500">*</span>
               </label>
               <Input
                 type="text"
                 value={wizardTitle}
                 onChange={(e) => setWizardTitle(e.target.value)}
-                onKeyDown={handleKeyDown}
                 placeholder={t("mcp.form.titlePlaceholder")}
-                className="font-mono"
+                className="h-8 font-mono text-xs"
               />
             </div>
 
-            {/* Stdio 类型字段 */}
+            {/* Stdio 字段 */}
             {wizardType === "stdio" && (
               <>
-                {/* Command */}
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-foreground">
-                    {t("mcp.wizard.command")}{" "}
-                    <span className="text-red-500">*</span>
-                  </label>
-                  <Input
-                    type="text"
-                    value={wizardCommand}
-                    onChange={(e) => setWizardCommand(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    placeholder={t("mcp.wizard.commandPlaceholder")}
-                    className="font-mono"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                      {t("mcp.wizard.command")}{" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <Input
+                      type="text"
+                      value={wizardCommand}
+                      onChange={(e) => setWizardCommand(e.target.value)}
+                      placeholder={t("mcp.wizard.commandPlaceholder")}
+                      className="h-8 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                      {t("mcp.wizard.cwd")}
+                    </label>
+                    <Input
+                      type="text"
+                      value={wizardCwd}
+                      onChange={(e) => setWizardCwd(e.target.value)}
+                      placeholder={t("mcp.wizard.cwdPlaceholder")}
+                      className="h-8 font-mono text-xs"
+                    />
+                  </div>
                 </div>
 
-                {/* Args */}
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-foreground">
+                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                     {t("mcp.wizard.args")}
                   </label>
                   <textarea
@@ -341,13 +383,12 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
                     onChange={(e) => setWizardArgs(e.target.value)}
                     placeholder={t("mcp.wizard.argsPlaceholder")}
                     rows={3}
-                    className="w-full rounded-md border border-border-default bg-background px-3 py-2 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-y"
+                    className="w-full rounded-lg border border-border-default bg-background px-3 py-2 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none resize-y"
                   />
                 </div>
 
-                {/* Env */}
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-foreground">
+                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                     {t("mcp.wizard.env")}
                   </label>
                   <textarea
@@ -355,18 +396,17 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
                     onChange={(e) => setWizardEnv(e.target.value)}
                     placeholder={t("mcp.wizard.envPlaceholder")}
                     rows={3}
-                    className="w-full rounded-md border border-border-default bg-background px-3 py-2 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-y"
+                    className="w-full rounded-lg border border-border-default bg-background px-3 py-2 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none resize-y"
                   />
                 </div>
               </>
             )}
 
-            {/* HTTP 和 SSE 类型字段 */}
+            {/* HTTP / SSE 字段 */}
             {(wizardType === "http" || wizardType === "sse") && (
               <>
-                {/* URL */}
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-foreground">
+                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                     {t("mcp.wizard.url")}{" "}
                     <span className="text-red-500">*</span>
                   </label>
@@ -374,55 +414,82 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
                     type="text"
                     value={wizardUrl}
                     onChange={(e) => setWizardUrl(e.target.value)}
-                    onKeyDown={handleKeyDown}
                     placeholder={t("mcp.wizard.urlPlaceholder")}
-                    className="font-mono"
+                    className="h-8 font-mono text-xs"
                   />
                 </div>
 
-                {/* Headers */}
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-foreground">
+                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                     {t("mcp.wizard.headers")}
                   </label>
                   <textarea
                     value={wizardHeaders}
                     onChange={(e) => setWizardHeaders(e.target.value)}
                     placeholder={t("mcp.wizard.headersPlaceholder")}
-                    rows={3}
-                    className="w-full rounded-md border border-border-default bg-background px-3 py-2 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-y"
+                    rows={4}
+                    className="w-full rounded-lg border border-border-default bg-background px-3 py-2 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none resize-y"
                   />
                 </div>
               </>
             )}
           </div>
 
-          {/* Preview */}
-          {(wizardCommand ||
-            wizardArgs ||
-            wizardEnv ||
-            wizardUrl ||
-            wizardHeaders) && (
-            <div className="space-y-2 border-t border-border-default pt-4">
-              <h3 className="text-sm font-medium text-foreground">
-                {t("mcp.wizard.preview")}
-              </h3>
-              <pre className="overflow-x-auto rounded-lg bg-gray-100 dark:bg-gray-800 p-3 text-xs font-mono text-gray-700 dark:text-gray-300">
+          {/* 右侧常驻实时 JSON 预览 */}
+          <div className="flex shrink-0 flex-col bg-muted/25 border-t md:border-t-0 md:min-h-0 md:overflow-hidden border-border-default">
+            <div className="flex items-center justify-between gap-2 border-b border-border-default px-4 py-2.5 flex-shrink-0">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">
+                  {t("mcp.wizard.preview")}
+                </span>
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-medium",
+                    isConfigReady
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-border-default bg-muted text-muted-foreground",
+                  )}
+                >
+                  {isConfigReady
+                    ? t("mcp.wizard.readyBadge")
+                    : t("mcp.wizard.incompleteBadge")}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyPreview}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                title={t("mcp.wizard.copyJson")}
+              >
+                {copied ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                {t("mcp.wizard.copyJson")}
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4">
+              <pre className="m-0 whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-foreground/85">
                 {preview}
               </pre>
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Footer */}
-        <DialogFooter className="flex gap-2 border-t-0 bg-transparent pt-2 sm:justify-end">
-          <Button variant="outline" onClick={handleClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button variant="mcp" onClick={handleApply}>
-            <Save className="h-4 w-4" />
-            {t("mcp.wizard.apply")}
-          </Button>
+        <DialogFooter className="flex items-center justify-between border-t border-border-default px-6 py-3.5 sm:justify-between flex-shrink-0">
+          <span className="hidden sm:inline text-[11px] text-muted-foreground font-mono">
+            {isWindows() ? "Ctrl + Enter" : "⌘ + Enter"}
+          </span>
+          <div className="flex items-center gap-2 ml-auto">
+            <Button variant="ghost" onClick={handleClose}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="mcp" onClick={handleApply} className="gap-1.5">
+              <Save className="h-3.5 w-3.5" />
+              {t("mcp.wizard.apply")}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
