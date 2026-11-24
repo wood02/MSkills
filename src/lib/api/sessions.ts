@@ -12,6 +12,19 @@ export interface DeleteSessionResult extends DeleteSessionOptions {
   error?: string;
 }
 
+export type PiSessionDiscovery =
+  | {
+      status: "available";
+    }
+  | {
+      status: "requires_project_context";
+      configuredPath: string;
+    }
+  | {
+      status: "unavailable";
+      reason: string;
+    };
+
 export const sessionsApi = {
   async list(): Promise<SessionMeta[]> {
     return await invoke("list_sessions");
@@ -50,5 +63,9 @@ export const sessionsApi = {
       cwd,
       customConfig,
     });
+  },
+
+  async getPiSessionDiscovery(): Promise<PiSessionDiscovery> {
+    return await invoke("get_pi_session_discovery");
   },
 };

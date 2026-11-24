@@ -2,7 +2,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
-import type { McpApps, McpServer, McpServerSpec } from "@/types";
+import type {
+  McpApps,
+  McpBatchTestState,
+  McpServer,
+  McpServerSpec,
+  McpTestResult,
+} from "@/types";
 
 const mocks = vi.hoisted(() => ({
   serversMap: {} as Record<string, McpServer>,
@@ -15,12 +21,19 @@ const mocks = vi.hoisted(() => ({
   bulkVariables: undefined as
     | { serverIds: string[]; app: string; enabled: boolean }
     | undefined,
+  healthResults: {} as Record<string, McpTestResult>,
+  testingIds: {} as Record<string, true>,
+  batchState: { running: false, completed: 0, total: 0 } as McpBatchTestState,
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
   deleteServer: vi.fn(),
   importServers: vi.fn(),
+  testServer: vi.fn(),
+  testAllServers: vi.fn(),
+  stopBatchTest: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  toastInfo: vi.fn(),
 }));
 
 vi.mock("@/hooks/useMcp", () => ({
@@ -40,6 +53,32 @@ vi.mock("@/hooks/useMcp", () => ({
   }),
   useDeleteMcpServer: () => ({ mutateAsync: mocks.deleteServer }),
   useImportMcpFromApps: () => ({ mutateAsync: mocks.importServers }),
+  useMcpHealth: () => ({
+    results: mocks.healthResults,
+    testingIds: mocks.testingIds,
+    batchState: mocks.batchState,
+    testServer: mocks.testServer,
+    testAllServers: mocks.testAllServers,
+    stopBatchTest: mocks.stopBatchTest,
+    setResult: vi.fn(),
+    clearResult: vi.fn(),
+    reconcileCache: vi.fn(),
+  }),
+  isMcpRemoteTransport: (server: McpServer) =>
+    server.server?.type === "http" || server.server?.type === "sse",
+  isMcpHealthResultFresh: (result?: McpTestResult, now = Date.now()) =>
+    Boolean(
+      result &&
+        typeof result.checkedAt === "number" &&
+        result.checkedAt > 0 &&
+        now - result.checkedAt <= 30 * 60 * 1000,
+    ),
+  isMcpErrorStatus: (status?: McpTestResult["status"]) =>
+    status === "auth_error" ||
+    status === "command_not_found" ||
+    status === "timeout" ||
+    status === "protocol_error" ||
+    status === "failed",
 }));
 
 vi.mock("@/components/mcp/McpFormModal", () => ({
@@ -50,6 +89,7 @@ vi.mock("sonner", () => ({
   toast: {
     error: mocks.toastError,
     success: mocks.toastSuccess,
+    info: mocks.toastInfo,
   },
 }));
 
@@ -82,11 +122,15 @@ function makeServer(id: string, overrides: ServerOverrides = {}): McpServer {
   } as McpServer;
 }
 
-function renderPanel(onInteractionBlockedChange?: (blocked: boolean) => void) {
+function renderPanel(
+  onInteractionBlockedChange?: (blocked: boolean) => void,
+  visibleApps?: React.ComponentProps<typeof UnifiedMcpPanel>["visibleApps"],
+) {
   return render(
     <UnifiedMcpPanel
       onOpenChange={vi.fn()}
       onInteractionBlockedChange={onInteractionBlockedChange}
+      visibleApps={visibleApps}
     />,
   );
 }
@@ -99,6 +143,12 @@ describe("UnifiedMcpPanel", () => {
     mocks.toggleVariables = undefined;
     mocks.bulkPending = false;
     mocks.bulkVariables = undefined;
+    mocks.healthResults = {};
+    mocks.testingIds = {};
+    mocks.batchState = { running: false, completed: 0, total: 0 };
+    mocks.testServer.mockReset();
+    mocks.testAllServers.mockReset();
+    mocks.stopBatchTest.mockReset();
     mocks.toggle.mockReset();
     mocks.bulkToggle.mockReset();
     mocks.deleteServer.mockReset();
@@ -267,5 +317,200 @@ describe("UnifiedMcpPanel", () => {
     await waitFor(() =>
       expect(onInteractionBlockedChange).toHaveBeenCalledWith(true),
     );
+  });
+
+  it("triggers single server health test without triggering write interaction block", async () => {
+    mocks.serversMap = {
+      fetch: makeServer("fetch", { name: "Fetch MCP" }),
+    };
+    mocks.testServer.mockResolvedValue({
+      status: "ok",
+      transport: "stdio",
+      latencyMs: 120,
+      checkedAt: 1000,
+      tools: [{ name: "fetch_url", description: "Fetch a web page" }],
+      toolCount: 1,
+    });
+
+    const onInteractionBlockedChange = vi.fn();
+    renderPanel(onInteractionBlockedChange);
+
+    fireEvent.click(screen.getByLabelText("mcp.health.testServer"));
+
+    await waitFor(() => {
+      expect(mocks.testServer).toHaveBeenCalledWith("fetch");
+    });
+    expect(onInteractionBlockedChange).not.toHaveBeenCalledWith(true);
+  });
+
+  it("toggles inline health drawer and filters failed servers", () => {
+    mocks.serversMap = {
+      okSrv: makeServer("okSrv", { name: "Healthy Server" }),
+      badSrv: makeServer("badSrv", { name: "Broken Server" }),
+    };
+    mocks.healthResults = {
+      okSrv: {
+        status: "ok",
+        transport: "stdio",
+        latencyMs: 240,
+        checkedAt: 1000,
+        serverInfo: { name: "ok-srv", version: "1.0.0", protocolVersion: "2025-03-26" },
+        toolCount: 1,
+        tools: [{ name: "ping", description: "Ping tool" }],
+      },
+      badSrv: {
+        status: "auth_error",
+        transport: "http",
+        latencyMs: 150,
+        checkedAt: 1000,
+        httpStatus: 401,
+        errorSummary: "HTTP 401 Unauthorized",
+      },
+    };
+
+    renderPanel();
+
+    // 展开 okSrv 详情
+    const okPill = screen.getByRole("button", { name: /mcp\.health\.statusOk/ });
+    expect(okPill).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(okPill);
+    expect(okPill).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("ping")).toBeInTheDocument();
+
+    // 仅看异常筛选
+    const filterChip = screen.getByRole("button", {
+      name: /mcp\.health\.onlyFailed/,
+    });
+    fireEvent.click(filterChip);
+    expect(screen.getByText("Broken Server")).toBeInTheDocument();
+    expect(screen.queryByText("Healthy Server")).not.toBeInTheDocument();
+  });
+
+  it("auto-tests only stale/untested remote (http/sse) servers on mount and filters visibleApps", async () => {
+    const now = Date.now();
+    mocks.serversMap = {
+      stdioSrv: makeServer("stdioSrv", {
+        name: "Stdio Server",
+        server: { type: "stdio", command: "npx", args: ["mcp"] },
+      }),
+      freshHttp: makeServer("freshHttp", {
+        name: "Fresh HTTP",
+        server: { type: "http", url: "https://fresh.example.com/mcp" },
+      }),
+      staleHttp: makeServer("staleHttp", {
+        name: "Stale HTTP",
+        server: { type: "http", url: "https://stale.example.com/mcp" },
+      }),
+      untestedSse: makeServer("untestedSse", {
+        name: "Untested SSE",
+        server: { type: "sse", url: "https://sse.example.com/mcp" },
+      }),
+    };
+    mocks.healthResults = {
+      freshHttp: {
+        status: "ok",
+        transport: "http",
+        latencyMs: 120,
+        checkedAt: now - 5 * 60 * 1000,
+        toolCount: 2,
+      },
+      staleHttp: {
+        status: "ok",
+        transport: "http",
+        latencyMs: 120,
+        checkedAt: now - 31 * 60 * 1000,
+        toolCount: 2,
+      },
+    };
+
+    renderPanel(undefined, {
+      claude: false,
+      "claude-desktop": false,
+      codex: true,
+      gemini: false,
+      antigravity: true,
+      grokbuild: false,
+      opencode: false,
+      openclaw: false,
+      hermes: false,
+      pi: false,
+      mcode: false,
+      dsh: true,
+    });
+
+    await waitFor(() => {
+      expect(mocks.testAllServers).toHaveBeenCalledWith([
+        "staleHttp",
+        "untestedSse",
+      ]);
+    });
+
+    expect(screen.getAllByRole("button", { name: "Codex" }).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole("button", { name: "Antigravity" }).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Gemini" })).toBeNull();
+  });
+
+  it("filters by transport type, conditional tags, and clickable status summary", () => {
+    mocks.serversMap = {
+      srvStdio: makeServer("srvStdio", {
+        name: "Stdio Tool",
+        tags: ["utility"],
+        server: { type: "stdio", command: "npx", args: ["a"] },
+      }),
+      srvHttp: makeServer("srvHttp", {
+        name: "Http Docs",
+        tags: ["docs"],
+        server: { type: "http", url: "https://docs.example.com/mcp" },
+      }),
+    };
+    mocks.healthResults = {
+      srvStdio: {
+        status: "ok",
+        transport: "stdio",
+        latencyMs: 50,
+        checkedAt: Date.now(),
+        toolCount: 1,
+      },
+      srvHttp: {
+        status: "failed",
+        transport: "http",
+        latencyMs: 50,
+        checkedAt: Date.now(),
+        errorSummary: "Connection failed",
+      },
+    };
+
+    renderPanel();
+
+    // 标签筛选下拉存在，且行内展示彩色标签
+    expect(
+      screen.getByRole("combobox", {
+        name: "mcp.unifiedPanel.typeFilterAriaLabel",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", {
+        name: "mcp.unifiedPanel.tagFilterAriaLabel",
+      }),
+    ).toBeInTheDocument();
+
+    // 点击行内 #utility 标签可筛选
+    fireEvent.click(screen.getByRole("button", { name: "#utility" }));
+    expect(screen.getByText("Stdio Tool")).toBeInTheDocument();
+    expect(screen.queryByText("Http Docs")).not.toBeInTheDocument();
+
+    // 再次点击取消标签筛选
+    fireEvent.click(screen.getByRole("button", { name: "#utility" }));
+    expect(screen.getByText("Http Docs")).toBeInTheDocument();
+
+    // 顶栏点击「正常」可筛选
+    const okSummaryBtn = screen.getByRole("button", {
+      name: /mcp\.health\.summaryOk/,
+    });
+    fireEvent.click(okSummaryBtn);
+    expect(screen.getByText("Stdio Tool")).toBeInTheDocument();
+    expect(screen.queryByText("Http Docs")).not.toBeInTheDocument();
   });
 });

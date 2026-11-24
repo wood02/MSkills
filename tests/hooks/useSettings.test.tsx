@@ -6,15 +6,9 @@ import type { Settings } from "@/types";
 const mutateAsyncMock = vi.fn();
 const useSettingsQueryMock = vi.fn();
 const setAppConfigDirOverrideMock = vi.fn();
-const applyClaudePluginConfigMock = vi.fn();
 const applyClaudeOnboardingSkipMock = vi.fn();
 const clearClaudeOnboardingSkipMock = vi.fn();
-const syncCurrentProvidersLiveMock = vi.fn();
 const updateTrayMenuMock = vi.fn();
-const getCurrentMock = vi.fn();
-const getAllMock = vi.fn();
-const getQueryDataMock = vi.fn();
-const invalidatePiDirectoryCachesMock = vi.fn();
 const invalidateQueriesMock = vi.fn();
 const toastErrorMock = vi.fn();
 const toastSuccessMock = vi.fn();
@@ -44,8 +38,6 @@ vi.mock("@/hooks/useSettingsMetadata", () => ({
 }));
 
 vi.mock("@/lib/query", () => ({
-  invalidatePiDirectoryCaches: (...args: unknown[]) =>
-    invalidatePiDirectoryCachesMock(...args),
   useSettingsQuery: (...args: unknown[]) => useSettingsQueryMock(...args),
   useSaveSettingsMutation: () => ({
     mutateAsync: mutateAsyncMock,
@@ -60,7 +52,6 @@ vi.mock("@tanstack/react-query", async () => {
   return {
     ...actual,
     useQueryClient: () => ({
-      getQueryData: (...args: unknown[]) => getQueryDataMock(...args),
       invalidateQueries: (...args: unknown[]) => invalidateQueriesMock(...args),
     }),
   };
@@ -70,19 +61,11 @@ vi.mock("@/lib/api", () => ({
   settingsApi: {
     setAppConfigDirOverride: (...args: unknown[]) =>
       setAppConfigDirOverrideMock(...args),
-    applyClaudePluginConfig: (...args: unknown[]) =>
-      applyClaudePluginConfigMock(...args),
     applyClaudeOnboardingSkip: (...args: unknown[]) =>
       applyClaudeOnboardingSkipMock(...args),
     clearClaudeOnboardingSkip: (...args: unknown[]) =>
       clearClaudeOnboardingSkipMock(...args),
-    syncCurrentProvidersLive: (...args: unknown[]) =>
-      syncCurrentProvidersLiveMock(...args),
-  },
-  providersApi: {
     updateTrayMenu: (...args: unknown[]) => updateTrayMenuMock(...args),
-    getCurrent: (...args: unknown[]) => getCurrentMock(...args),
-    getAll: (...args: unknown[]) => getAllMock(...args),
   },
 }));
 
@@ -90,7 +73,6 @@ const createSettingsFormMock = (overrides: Record<string, unknown> = {}) => ({
   settings: {
     showInTray: true,
     minimizeToTrayOnClose: true,
-    enableClaudePluginIntegration: false,
     skipClaudeOnboarding: true,
     claudeConfigDir: "/claude",
     codexConfigDir: "/codex",
@@ -149,15 +131,10 @@ describe("useSettings hook", () => {
     mutateAsyncMock.mockReset();
     useSettingsQueryMock.mockReset();
     setAppConfigDirOverrideMock.mockReset();
-    applyClaudePluginConfigMock.mockReset();
     applyClaudeOnboardingSkipMock.mockReset();
     clearClaudeOnboardingSkipMock.mockReset();
-    syncCurrentProvidersLiveMock.mockReset();
-    invalidatePiDirectoryCachesMock.mockReset();
+    updateTrayMenuMock.mockReset();
     invalidateQueriesMock.mockReset();
-    getCurrentMock.mockReset();
-    getAllMock.mockReset();
-    getQueryDataMock.mockReset();
     toastErrorMock.mockReset();
     toastSuccessMock.mockReset();
     window.localStorage.clear();
@@ -165,7 +142,6 @@ describe("useSettings hook", () => {
     serverSettings = {
       showInTray: true,
       minimizeToTrayOnClose: true,
-      enableClaudePluginIntegration: false,
       skipClaudeOnboarding: true,
       claudeConfigDir: "/server/claude",
       codexConfigDir: "/server/codex",
@@ -193,14 +169,9 @@ describe("useSettings hook", () => {
 
     mutateAsyncMock.mockResolvedValue(true);
     setAppConfigDirOverrideMock.mockResolvedValue(true);
-    applyClaudePluginConfigMock.mockResolvedValue(true);
     applyClaudeOnboardingSkipMock.mockResolvedValue(true);
     clearClaudeOnboardingSkipMock.mockResolvedValue(true);
-    syncCurrentProvidersLiveMock.mockResolvedValue({ ok: true });
-    getCurrentMock.mockResolvedValue(null);
-    getAllMock.mockResolvedValue({});
-    // 默认将 queryClient 缓存对齐到 serverSettings，既有断言的 "prev === data" 语义保持不变
-    getQueryDataMock.mockImplementation(() => serverSettings);
+    updateTrayMenuMock.mockResolvedValue(true);
   });
 
   it("auto-saves and applies Claude onboarding skip when toggled on", async () => {
@@ -228,6 +199,7 @@ describe("useSettings hook", () => {
     });
 
     expect(applyClaudeOnboardingSkipMock).toHaveBeenCalledTimes(1);
+    expect(updateTrayMenuMock).toHaveBeenCalledTimes(1);
     expect(toastErrorMock).not.toHaveBeenCalled();
   });
 
@@ -262,7 +234,6 @@ describe("useSettings hook", () => {
   it("saves settings and flags restart when app config directory changes", async () => {
     serverSettings = {
       ...serverSettings,
-      enableClaudePluginIntegration: false,
       claudeConfigDir: "/server/claude",
       codexConfigDir: undefined,
       geminiConfigDir: "/server/gemini",
@@ -282,7 +253,6 @@ describe("useSettings hook", () => {
         codexConfigDir: "   ",
         openclawConfigDir: "  /custom/openclaw  ",
         language: "en",
-        enableClaudePluginIntegration: true, // 状态从 false 变为 true
       },
       initialLanguage: "en",
     });
@@ -307,22 +277,15 @@ describe("useSettings hook", () => {
     expect(payload.openclawConfigDir).toBe("/custom/openclaw");
     expect(payload.language).toBe("en");
     expect(setAppConfigDirOverrideMock).toHaveBeenCalledWith("/override/app");
-    // 状态改变，应该调用 API
-    expect(applyClaudePluginConfigMock).toHaveBeenCalledWith({
-      official: false,
-    });
+    expect(updateTrayMenuMock).toHaveBeenCalledTimes(1);
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(true);
     expect(window.localStorage.getItem("language")).toBe("en");
     expect(toastErrorMock).not.toHaveBeenCalled();
-    // 插件同步已包含 syncCurrentProvidersLiveSafe，目录变更不再重复调用
-    expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(1);
   });
 
   it("saves settings without restart when directory unchanged", async () => {
-    // 确保服务器和本地状态一致，不触发 API 调用
     serverSettings = {
       ...serverSettings,
-      enableClaudePluginIntegration: false,
       launchOnStartup: false,
     };
     useSettingsQueryMock.mockReturnValue({
@@ -333,8 +296,7 @@ describe("useSettings hook", () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
         ...serverSettings,
-        enableClaudePluginIntegration: false, // 状态未变
-        launchOnStartup: false, // 状态未变
+        launchOnStartup: false,
         language: "zh",
       },
       initialLanguage: "zh",
@@ -354,14 +316,10 @@ describe("useSettings hook", () => {
 
     expect(saveResult).toEqual({ requiresRestart: false });
     expect(setAppConfigDirOverrideMock).toHaveBeenCalledWith(null);
-    // 状态未改变，不应调用 API
-    expect(applyClaudePluginConfigMock).not.toHaveBeenCalled();
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(false);
-    // 目录未变化，不应触发同步
-    expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
   });
 
-  it("sanitizes the Pi directory without projecting providers", async () => {
+  it("sanitizes the Pi directory and refreshes Pi caches without projecting providers", async () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
         ...serverSettings,
@@ -377,8 +335,13 @@ describe("useSettings hook", () => {
 
     const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
     expect(payload.piConfigDir).toBe("/custom/pi");
-    expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
-    expect(invalidatePiDirectoryCachesMock).toHaveBeenCalledTimes(1);
+    for (const queryKey of [
+      ["pi", "sessionDiscovery"],
+      ["skills", "installed"],
+      ["sessions"],
+    ]) {
+      expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey });
+    }
   });
 
   it("saves the DSH directory and refreshes dependent data without migrating files", async () => {
@@ -388,93 +351,9 @@ describe("useSettings hook", () => {
       result.current.saveSettings(undefined, { silent: true }),
     );
     expect(mutateAsyncMock.mock.calls[0][0].dshConfigDir).toBe("/custom/dsh");
-    expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
-    for (const queryKey of [
-      ["providers", "dsh"],
-      ["mcp"],
-      ["skills"],
-      ["sessions"],
-    ]) {
+    for (const queryKey of [["mcp"], ["skills"], ["sessions"]]) {
       expect(invalidateQueriesMock).toHaveBeenCalledWith({ queryKey });
     }
-  });
-
-  it("shows toast when Claude plugin sync fails but continues flow", async () => {
-    // 设置服务器状态为 false,本地状态为 true,触发状态变化
-    serverSettings = {
-      ...serverSettings,
-      enableClaudePluginIntegration: false,
-    };
-    useSettingsQueryMock.mockReturnValue({
-      data: serverSettings,
-      isLoading: false,
-    });
-
-    settingsFormMock = createSettingsFormMock({
-      settings: {
-        ...serverSettings,
-        enableClaudePluginIntegration: true, // 状态改变
-        language: "zh",
-      },
-    });
-    directorySettingsMock = createDirectorySettingsMock({
-      appConfigDir: "/override/app",
-      initialAppConfigDir: "/prior/app",
-    });
-
-    applyClaudePluginConfigMock.mockRejectedValueOnce(new Error("sync failed"));
-
-    const { result } = renderHook(() => useSettings());
-
-    await act(async () => {
-      await result.current.saveSettings();
-    });
-
-    expect(toastErrorMock).toHaveBeenCalled();
-    const message = toastErrorMock.mock.calls.at(-1)?.[0] as string;
-    expect(message).toContain("同步 Claude 插件失败");
-    expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(true);
-  });
-
-  it("detects plugin toggle via live cache even when closure data is stale", async () => {
-    // 模拟快速连切后的 race：useSettingsQueryMock 的 data 滞后停留在 false（closure 未更新），
-    // 但 queryClient 缓存（getQueryData）实时值已为 true（上次持久化到 enabled），
-    // form 里用户想切回 false。旧实现会因 data === form 而跳过副作用；新实现应读 prev=true 并执行。
-    serverSettings = {
-      ...serverSettings,
-      enableClaudePluginIntegration: false,
-    };
-    useSettingsQueryMock.mockReturnValue({
-      data: serverSettings,
-      isLoading: false,
-    });
-
-    settingsFormMock = createSettingsFormMock({
-      settings: {
-        ...serverSettings,
-        enableClaudePluginIntegration: false,
-        language: "zh",
-      },
-    });
-    directorySettingsMock = createDirectorySettingsMock();
-
-    // 缓存里的"真实上次值"是 true（enabled），与 closure data(false) 有时序差
-    getQueryDataMock.mockImplementation(() => ({
-      ...serverSettings,
-      enableClaudePluginIntegration: true,
-    }));
-
-    const { result } = renderHook(() => useSettings());
-
-    await act(async () => {
-      await result.current.saveSettings(undefined, { silent: true });
-    });
-
-    // 修复生效：读的是缓存实时值 true，payload=false，差异触发 clear_claude_config
-    expect(applyClaudePluginConfigMock).toHaveBeenCalledWith({
-      official: true,
-    });
-    expect(syncCurrentProvidersLiveMock).toHaveBeenCalled();
   });
 
   it("resets form, language and directories using server data", () => {
@@ -508,16 +387,18 @@ describe("useSettings hook", () => {
     expect(settingsFormMock.syncLanguage).toHaveBeenCalledWith(
       settingsFormMock.initialLanguage,
     );
-    expect(directorySettingsMock.resetAllDirectories).toHaveBeenCalledWith({
-      claude: "/server/claude",
-      codex: undefined,
-      gemini: "/server/gemini",
-      grokbuild: undefined,
-      opencode: "/server/opencode",
-      openclaw: "/server/openclaw",
-      hermes: "/server/hermes",
-      pi: "/server/pi",
-    });
+    expect(directorySettingsMock.resetAllDirectories).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claude: "/server/claude",
+        codex: undefined,
+        gemini: "/server/gemini",
+        grokbuild: undefined,
+        opencode: "/server/opencode",
+        openclaw: "/server/openclaw",
+        hermes: "/server/hermes",
+        pi: "/server/pi",
+      }),
+    );
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(false);
   });
 

@@ -82,38 +82,56 @@ fn import_authorizer(context: rusqlite::hooks::AuthContext<'_>) -> rusqlite::hoo
     }
 }
 
-/// Tables whose data rows are skipped when exporting for WebDAV sync.
+/// Tables whose data rows are skipped when exporting for WebDAV/S3 sync.
 const SYNC_SKIP_TABLES: &[&str] = &[
     "skill_usage_events",
     "skill_usage_sync",
-    "proxy_request_logs",
-    "stream_check_logs",
-    "provider_health",
-    "proxy_live_backup",
-    "usage_daily_rollups",
-    "session_log_sync",
-    "session_usage_dedup",
     "projects",
     "project_skill_deployments",
     "project_rule_snapshots",
     "skill_operation_journal",
 ];
 
-/// Tables whose local data is preserved from the live database during WebDAV import.
-/// Excludes ephemeral tables like provider_health that can safely rebuild at runtime.
+/// Tables whose local data is preserved from the live database during WebDAV/S3 import.
 const SYNC_PRESERVE_TABLES: &[&str] = &[
     "skill_usage_events",
     "skill_usage_sync",
-    "proxy_request_logs",
-    "stream_check_logs",
-    "proxy_live_backup",
-    "usage_daily_rollups",
-    "session_log_sync",
-    "session_usage_dedup",
     "projects",
     "project_skill_deployments",
     "project_rule_snapshots",
     "skill_operation_journal",
+];
+
+/// Legacy/removed tables that must never be exported/synced and whose SQL statements
+/// are automatically ignored when importing old MSkills / CC-Switch SQL backups.
+const DEPRECATED_TABLES: &[&str] = &[
+    "providers",
+    "provider_endpoints",
+    "provider_health",
+    "universal_providers",
+    "proxy_config",
+    "proxy_config_new",
+    "proxy_config_v14",
+    "proxy_live_backup",
+    "failover_queue",
+    "stream_check_logs",
+    "proxy_request_logs",
+    "model_pricing",
+    "profiles",
+    "profile_items",
+    "usage_daily_rollups",
+    "usage_daily_rollups_v10",
+    "session_log_sync",
+    "session_usage_dedup",
+    "circuit_breaker_config",
+];
+
+const DEPRECATED_INDEX_PREFIXES: &[&str] = &[
+    "idx_providers_",
+    "idx_request_logs_",
+    "idx_stream_check_logs_",
+    "idx_session_usage_dedup_",
+    "idx_failover_queue_",
 ];
 
 /// Tables preserved locally during `.db` / `.sql` database-config-only restore so local
@@ -220,6 +238,7 @@ impl Database {
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         Self::validate_mskills_sql_export(sql_content)?;
 
+        let filtered_sql = Self::filter_deprecated_sql_statements(sql_content);
         let temp_file = NamedTempFile::new().map_err(|e| AppError::IoContext {
             context: "创建同步预检临时数据库失败".to_string(),
             source: e,
@@ -227,7 +246,7 @@ impl Database {
         let temp_conn =
             Connection::open(temp_file.path()).map_err(|e| AppError::Database(e.to_string()))?;
         temp_conn.authorizer(Some(import_authorizer));
-        let batch_result = temp_conn.execute_batch(sql_content);
+        let batch_result = temp_conn.execute_batch(&filtered_sql);
         temp_conn.authorizer(
             None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>,
         );
@@ -308,6 +327,7 @@ impl Database {
     {
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         Self::validate_mskills_sql_export(sql_content)?;
+        let filtered_sql = Self::filter_deprecated_sql_statements(sql_content);
 
         // 在临时数据库执行导入，确保失败不会污染主库
         let temp_file = NamedTempFile::new().map_err(|e| AppError::IoContext {
@@ -328,7 +348,7 @@ impl Database {
         // `create_tables_on_conn` / `apply_schema_migrations_on_conn` 是本程序自己的
         // schema 维护语句，不属于需要设防的输入，没必要让它们也过一遍守卫。
         temp_conn.authorizer(Some(import_authorizer));
-        let batch_result = temp_conn.execute_batch(sql_content);
+        let batch_result = temp_conn.execute_batch(&filtered_sql);
         temp_conn.authorizer(
             None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>,
         );
@@ -711,31 +731,6 @@ impl Database {
             }
         }
 
-        // Periodic maintenance is always enabled, regardless of auto-backup settings.
-        let mut reclaimed_rows = 0u64;
-        match self.cleanup_old_stream_check_logs(7) {
-            Ok(deleted) => {
-                reclaimed_rows += deleted;
-            }
-            Err(e) => {
-                log::warn!("Periodic stream_check_logs cleanup failed: {e}");
-            }
-        }
-        match self.rollup_and_prune(30) {
-            Ok(deleted) => {
-                reclaimed_rows += deleted;
-            }
-            Err(e) => {
-                log::warn!("Periodic rollup_and_prune failed: {e}");
-            }
-        }
-        if reclaimed_rows > 0 {
-            let conn = lock_conn!(self.conn);
-            if let Err(e) = conn.execute_batch("PRAGMA incremental_vacuum;") {
-                log::warn!("Periodic incremental vacuum failed: {e}");
-            }
-        }
-
         Ok(())
     }
 
@@ -944,8 +939,6 @@ impl Database {
     /// backup whose user-owned configuration tables happen to contain no rows.
     fn validate_imported_schema(conn: &Connection) -> Result<(), AppError> {
         const REQUIRED_TABLES: &[&str] = &[
-            "providers",
-            "provider_endpoints",
             "mcp_servers",
             "prompts",
             "skills",
@@ -968,6 +961,365 @@ impl Database {
             ));
         }
         Ok(())
+    }
+
+    fn is_deprecated_table(table: &str) -> bool {
+        DEPRECATED_TABLES
+            .iter()
+            .any(|deprecated| deprecated.eq_ignore_ascii_case(table))
+    }
+
+    fn is_deprecated_or_sequence_table(table: &str) -> bool {
+        Self::is_deprecated_table(table) || table.eq_ignore_ascii_case("sqlite_sequence")
+    }
+
+    fn is_deprecated_index(index_name: &str) -> bool {
+        let lower = index_name.to_ascii_lowercase();
+        DEPRECATED_INDEX_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+    }
+
+    /// Filter out SQL statements targeting deprecated tables so legacy MSkills /
+    /// CC-Switch SQL backups restore retained tables cleanly without errors.
+    fn filter_deprecated_sql_statements(sql: &str) -> String {
+        let mut filtered = String::with_capacity(sql.len());
+        for stmt in Self::split_sql_statements(sql) {
+            if !Self::should_skip_imported_statement(stmt) {
+                filtered.push_str(stmt);
+            }
+        }
+        filtered
+    }
+
+    fn split_sql_statements(sql: &str) -> Vec<&str> {
+        let bytes = sql.as_bytes();
+        let len = bytes.len();
+        let mut statements = Vec::new();
+        let mut stmt_start = 0usize;
+        let mut i = 0usize;
+
+        let mut stmt_head_words: Vec<String> = Vec::new();
+        let mut in_trigger = false;
+        let mut trigger_body_started = false;
+        let mut end_depth = 0usize;
+
+        while i < len {
+            match bytes[i] {
+                b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                    i += 2;
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                    i += 2;
+                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(len);
+                }
+                b'\'' | b'"' | b'`' => {
+                    let quote = bytes[i];
+                    i += 1;
+                    while i < len {
+                        if bytes[i] == quote {
+                            if i + 1 < len && bytes[i + 1] == quote {
+                                i += 2;
+                            } else {
+                                i += 1;
+                                break;
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                b'[' => {
+                    i += 1;
+                    while i < len && bytes[i] != b']' {
+                        i += 1;
+                    }
+                    if i < len {
+                        i += 1;
+                    }
+                }
+                b';' => {
+                    i += 1;
+                    if !in_trigger || !trigger_body_started || end_depth == 0 {
+                        statements.push(&sql[stmt_start..i]);
+                        stmt_start = i;
+                        stmt_head_words.clear();
+                        in_trigger = false;
+                        trigger_body_started = false;
+                        end_depth = 0;
+                    }
+                }
+                b if b.is_ascii_alphabetic() || b == b'_' => {
+                    let word_start = i;
+                    i += 1;
+                    while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    let word = &sql[word_start..i];
+                    if stmt_head_words.len() < 4 {
+                        stmt_head_words.push(word.to_ascii_uppercase());
+                        if matches!(
+                            stmt_head_words.as_slice(),
+                            [a, b] if a == "CREATE" && b == "TRIGGER"
+                        ) || matches!(
+                            stmt_head_words.as_slice(),
+                            [a, b, c] if a == "CREATE" && (b == "TEMP" || b == "TEMPORARY") && c == "TRIGGER"
+                        ) {
+                            in_trigger = true;
+                        }
+                    }
+                    if in_trigger {
+                        if word.eq_ignore_ascii_case("BEGIN") {
+                            trigger_body_started = true;
+                            end_depth += 1;
+                        } else if trigger_body_started && word.eq_ignore_ascii_case("CASE") {
+                            end_depth += 1;
+                        } else if trigger_body_started && word.eq_ignore_ascii_case("END") {
+                            end_depth = end_depth.saturating_sub(1);
+                        }
+                    }
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+
+        if stmt_start < len {
+            statements.push(&sql[stmt_start..]);
+        }
+
+        statements
+    }
+
+    fn should_skip_imported_statement(stmt: &str) -> bool {
+        #[derive(Debug)]
+        enum TokenKind {
+            Word { text: String, quoted: bool },
+            Punct(char),
+        }
+
+        fn is_kw(tok: Option<&TokenKind>, kw: &str) -> bool {
+            matches!(tok, Some(TokenKind::Word { text, quoted: false }) if text.eq_ignore_ascii_case(kw))
+        }
+
+        fn ident_at(tokens: &[TokenKind], idx: usize) -> Option<(&str, usize)> {
+            match tokens.get(idx) {
+                Some(TokenKind::Word { text, .. }) => {
+                    if matches!(tokens.get(idx + 1), Some(TokenKind::Punct('.'))) {
+                        if let Some(TokenKind::Word { text: inner, .. }) = tokens.get(idx + 2) {
+                            return Some((inner.as_str(), idx + 3));
+                        }
+                    }
+                    Some((text.as_str(), idx + 1))
+                }
+                _ => None,
+            }
+        }
+
+        let mut tokens = Vec::new();
+        let bytes = stmt.as_bytes();
+        let len = bytes.len();
+        let mut i = 0usize;
+        while i < len && tokens.len() < 48 {
+            match bytes[i] {
+                b if b.is_ascii_whitespace() => i += 1,
+                b'-' if i + 1 < len && bytes[i + 1] == b'-' => {
+                    i += 2;
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                    i += 2;
+                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(len);
+                }
+                b'\'' => {
+                    // Stop tokenizing once we reach string literals unless we're in a trigger header.
+                    i += 1;
+                    while i < len {
+                        if bytes[i] == b'\'' {
+                            if i + 1 < len && bytes[i + 1] == b'\'' {
+                                i += 2;
+                            } else {
+                                i += 1;
+                                break;
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                b'"' | b'`' => {
+                    let quote = bytes[i];
+                    i += 1;
+                    let mut text = String::new();
+                    while i < len {
+                        if bytes[i] == quote {
+                            if i + 1 < len && bytes[i + 1] == quote {
+                                text.push(quote as char);
+                                i += 2;
+                            } else {
+                                i += 1;
+                                break;
+                            }
+                        } else {
+                            let ch = stmt[i..].chars().next().unwrap();
+                            text.push(ch);
+                            i += ch.len_utf8();
+                        }
+                    }
+                    tokens.push(TokenKind::Word { text, quoted: true });
+                }
+                b'[' => {
+                    i += 1;
+                    let start = i;
+                    while i < len && bytes[i] != b']' {
+                        i += 1;
+                    }
+                    tokens.push(TokenKind::Word {
+                        text: stmt[start..i].to_string(),
+                        quoted: true,
+                    });
+                    if i < len {
+                        i += 1;
+                    }
+                }
+                b if b.is_ascii_alphanumeric() || b == b'_' => {
+                    let start = i;
+                    i += 1;
+                    while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    tokens.push(TokenKind::Word {
+                        text: stmt[start..i].to_string(),
+                        quoted: false,
+                    });
+                }
+                b => {
+                    tokens.push(TokenKind::Punct(b as char));
+                    i += 1;
+                }
+            }
+        }
+
+        if tokens.is_empty() {
+            return false;
+        }
+
+        if is_kw(tokens.first(), "CREATE") {
+            let mut idx = 1;
+            if is_kw(tokens.get(idx), "TEMP")
+                || is_kw(tokens.get(idx), "TEMPORARY")
+                || is_kw(tokens.get(idx), "UNIQUE")
+            {
+                idx += 1;
+            }
+            if is_kw(tokens.get(idx), "TABLE") {
+                idx += 1;
+                if is_kw(tokens.get(idx), "IF")
+                    && is_kw(tokens.get(idx + 1), "NOT")
+                    && is_kw(tokens.get(idx + 2), "EXISTS")
+                {
+                    idx += 3;
+                }
+                return ident_at(&tokens, idx).is_some_and(|(t, _)| Self::is_deprecated_table(t));
+            }
+            if is_kw(tokens.get(idx), "INDEX") {
+                idx += 1;
+                if is_kw(tokens.get(idx), "IF")
+                    && is_kw(tokens.get(idx + 1), "NOT")
+                    && is_kw(tokens.get(idx + 2), "EXISTS")
+                {
+                    idx += 3;
+                }
+                if let Some((_, next_idx)) = ident_at(&tokens, idx) {
+                    if is_kw(tokens.get(next_idx), "ON") {
+                        return ident_at(&tokens, next_idx + 1)
+                            .is_some_and(|(t, _)| Self::is_deprecated_table(t));
+                    }
+                }
+                return false;
+            }
+            if is_kw(tokens.get(idx), "TRIGGER") {
+                idx += 1;
+                while idx < tokens.len() && !is_kw(tokens.get(idx), "BEGIN") {
+                    if is_kw(tokens.get(idx), "ON") {
+                        return ident_at(&tokens, idx + 1)
+                            .is_some_and(|(t, _)| Self::is_deprecated_table(t));
+                    }
+                    idx += 1;
+                }
+                return false;
+            }
+            return false;
+        }
+
+        if is_kw(tokens.first(), "DROP") {
+            let mut idx = 1;
+            if is_kw(tokens.get(idx), "TABLE") {
+                idx += 1;
+                if is_kw(tokens.get(idx), "IF") && is_kw(tokens.get(idx + 1), "EXISTS") {
+                    idx += 2;
+                }
+                return ident_at(&tokens, idx).is_some_and(|(t, _)| Self::is_deprecated_table(t));
+            }
+            if is_kw(tokens.get(idx), "INDEX") {
+                idx += 1;
+                if is_kw(tokens.get(idx), "IF") && is_kw(tokens.get(idx + 1), "EXISTS") {
+                    idx += 2;
+                }
+                return ident_at(&tokens, idx).is_some_and(|(n, _)| Self::is_deprecated_index(n));
+            }
+            return false;
+        }
+
+        if is_kw(tokens.first(), "ALTER") && is_kw(tokens.get(1), "TABLE") {
+            return ident_at(&tokens, 2).is_some_and(|(t, _)| Self::is_deprecated_table(t));
+        }
+
+        if is_kw(tokens.first(), "INSERT") {
+            let mut idx = 1;
+            if is_kw(tokens.get(idx), "OR") && tokens.get(idx + 1).is_some() {
+                idx += 2;
+            }
+            if is_kw(tokens.get(idx), "INTO") {
+                return ident_at(&tokens, idx + 1)
+                    .is_some_and(|(t, _)| Self::is_deprecated_or_sequence_table(t));
+            }
+            return false;
+        }
+
+        if is_kw(tokens.first(), "REPLACE") && is_kw(tokens.get(1), "INTO") {
+            return ident_at(&tokens, 2)
+                .is_some_and(|(t, _)| Self::is_deprecated_or_sequence_table(t));
+        }
+
+        if is_kw(tokens.first(), "DELETE") {
+            let idx = if is_kw(tokens.get(1), "FROM") { 2 } else { 1 };
+            return ident_at(&tokens, idx)
+                .is_some_and(|(t, _)| Self::is_deprecated_or_sequence_table(t));
+        }
+
+        if is_kw(tokens.first(), "UPDATE") {
+            let mut idx = 1;
+            if is_kw(tokens.get(idx), "OR") && tokens.get(idx + 1).is_some() {
+                idx += 2;
+            }
+            return ident_at(&tokens, idx)
+                .is_some_and(|(t, _)| Self::is_deprecated_or_sequence_table(t));
+        }
+
+        false
     }
 
     /// 导出数据库为 SQL 文本
@@ -1003,10 +1355,14 @@ impl Database {
         while let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
             let obj_type: String = row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
             let name: String = row.get(1).map_err(|e| AppError::Database(e.to_string()))?;
+            let tbl_name: String = row.get(2).map_err(|e| AppError::Database(e.to_string()))?;
             let sql: String = row.get(3).map_err(|e| AppError::Database(e.to_string()))?;
 
-            // 跳过 SQLite 内部对象（如 sqlite_sequence）
-            if name.starts_with("sqlite_") {
+            // 跳过 SQLite 内部对象（如 sqlite_sequence）以及已废弃表及其索引/触发器
+            if name.starts_with("sqlite_")
+                || Self::is_deprecated_table(&tbl_name)
+                || (obj_type == "table" && Self::is_deprecated_table(&name))
+            {
                 continue;
             }
 
@@ -1127,7 +1483,9 @@ impl Database {
             let table: String = row
                 .get(0)
                 .map_err(|e| AppError::Database(format!("解析 AUTOINCREMENT 表名失败: {e}")))?;
-            if skip_tables.iter().any(|skipped| *skipped == table) {
+            if skip_tables.iter().any(|skipped| *skipped == table)
+                || Self::is_deprecated_table(&table)
+            {
                 continue;
             }
             let sequence = row
@@ -1138,6 +1496,10 @@ impl Database {
                 Self::format_sql_value(ValueRef::Text(table.as_bytes()))?,
                 Self::format_sql_value(sequence)?
             ));
+        }
+
+        if values.is_empty() {
+            return Ok(());
         }
 
         // Data INSERTs update sqlite_sequence to MAX(rowid), which loses a
@@ -1342,7 +1704,6 @@ impl Database {
         Self::create_tables_on_conn(&staging_conn)?;
         Self::apply_schema_migrations_on_conn(&staging_conn)?;
         Self::backfill_missing_skill_installation_ids(&staging_conn)?;
-        Self::ensure_model_pricing_seeded_on_conn(&staging_conn)?;
         Self::validate_sqlite_integrity(&staging_conn)?;
 
         // Keep one main-DB guard across the safety snapshot and final apply so
@@ -1600,8 +1961,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(source.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('p1', 'claude', 'Provider One', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('m1', 'MCP One', '{}', 1)",
                 [],
             )?;
         }
@@ -1611,25 +1972,24 @@ mod tests {
         target.import_sql_string(&exported)?;
 
         let conn = crate::database::lock_conn!(target.conn);
-        let name: String = conn.query_row(
-            "SELECT name FROM providers WHERE id = 'p1' AND app_type = 'claude'",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_eq!(name, "Provider One");
+        let name: String =
+            conn.query_row("SELECT name FROM mcp_servers WHERE id = 'm1'", [], |row| {
+                row.get(0)
+            })?;
+        assert_eq!(name, "MCP One");
         Ok(())
     }
 
     #[test]
     #[serial]
-    fn import_accepts_genuine_export_without_provider_or_mcp_rows() -> Result<(), AppError> {
+    fn import_accepts_genuine_export_without_skill_or_mcp_rows() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
         let source = Database::memory()?;
         {
             let conn = crate::database::lock_conn!(source.conn);
             let counts: (i64, i64) = conn.query_row(
                 "SELECT
-                    (SELECT COUNT(*) FROM providers),
+                    (SELECT COUNT(*) FROM skills),
                     (SELECT COUNT(*) FROM mcp_servers)",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -1646,8 +2006,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(target.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('target-sentinel', 'claude', 'Must Be Cleared', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('target-sentinel', 'Must Be Cleared', '{}', 1)",
                 [],
             )?;
         }
@@ -1656,7 +2016,7 @@ mod tests {
         let conn = crate::database::lock_conn!(target.conn);
         let counts: (i64, i64) = conn.query_row(
             "SELECT
-                (SELECT COUNT(*) FROM providers),
+                (SELECT COUNT(*) FROM skills),
                 (SELECT COUNT(*) FROM mcp_servers)",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -1679,8 +2039,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(target.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('sentinel', 'claude', 'Existing Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('sentinel', 'Existing MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -1699,12 +2059,12 @@ mod tests {
         );
 
         let conn = crate::database::lock_conn!(target.conn);
-        let provider: (i64, String) = conn.query_row(
-            "SELECT COUNT(*), MIN(name) FROM providers WHERE id = 'sentinel'",
+        let mcp: (i64, String) = conn.query_row(
+            "SELECT COUNT(*), MIN(name) FROM mcp_servers WHERE id = 'sentinel'",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        assert_eq!(provider, (1, "Existing Provider".into()));
+        assert_eq!(mcp, (1, "Existing MCP".into()));
         Ok(())
     }
 
@@ -1716,8 +2076,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(source.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('vacuum-provider', 'claude', 'Vacuum Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('vacuum-mcp', 'Vacuum MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -1745,16 +2105,16 @@ mod tests {
     fn sql_file_api_round_trips_existing_export_behavior() -> Result<(), AppError> {
         let test_home = TestHomeGuard::new();
         let source = Database::memory()?;
+        source.apply_schema_migrations()?;
         {
             let conn = crate::database::lock_conn!(source.conn);
             conn.execute_batch(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('file-provider', 'claude', 'File Provider', '{}', '{}');
-                 INSERT INTO proxy_request_logs (
-                     request_id, provider_id, app_type, model,
-                     input_tokens, output_tokens, total_cost_usd,
-                     latency_ms, status_code, created_at
-                 ) VALUES ('file-request', 'file-provider', 'claude', 'claude-file', 5, 3, '0', 10, 200, 1);",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('file-mcp', 'File MCP', '{}', 1);
+                 INSERT INTO skill_usage_events (
+                     event_id, dedup_key, skill_name, app, session_id, turn_id,
+                     used_at, source, evidence
+                 ) VALUES ('file-event', 'dedup-file', 'demo-skill', 'claude', 's1', 't1', 100, 'manual', 'file');",
             )?;
         }
 
@@ -1765,25 +2125,25 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(target.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('target-sentinel', 'claude', 'Must Be Replaced', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('target-sentinel', 'Must Be Replaced', '{}', 1)",
                 [],
             )?;
         }
         target.import_sql(&backup_path)?;
 
         let conn = crate::database::lock_conn!(target.conn);
-        let providers = conn
-            .prepare("SELECT id FROM providers ORDER BY id")?
+        let mcps = conn
+            .prepare("SELECT id FROM mcp_servers ORDER BY id")?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(providers, vec!["file-provider"]);
-        let request_exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM proxy_request_logs WHERE request_id = 'file-request')",
+        assert_eq!(mcps, vec!["file-mcp"]);
+        let event_exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM skill_usage_events WHERE event_id = 'file-event')",
             [],
             |row| row.get(0),
         )?;
-        assert!(request_exists, "文件 API 必须完整恢复导出数据");
+        assert!(event_exists, "文件 API 必须完整恢复导出数据");
         Ok(())
     }
 
@@ -1795,8 +2155,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(target.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('sentinel', 'claude', 'Existing Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('sentinel', 'Existing MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -1808,12 +2168,12 @@ mod tests {
         assert!(target.import_sql_string(&invalid_sql).is_err());
 
         let conn = crate::database::lock_conn!(target.conn);
-        let provider: (i64, String, String) = conn.query_row(
-            "SELECT COUNT(*), MIN(id), MIN(name) FROM providers",
+        let mcp: (i64, String, String) = conn.query_row(
+            "SELECT COUNT(*), MIN(id), MIN(name) FROM mcp_servers",
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        assert_eq!(provider, (1, "sentinel".into(), "Existing Provider".into()));
+        assert_eq!(mcp, (1, "sentinel".into(), "Existing MCP".into()));
         let partial_exists: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'partial')",
             [],
@@ -1831,8 +2191,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(source.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('remote-provider', 'claude', 'Remote Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('remote-mcp', 'Remote MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -1845,8 +2205,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(target.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('live-provider', 'claude', 'Live Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('live-mcp', 'Live MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -1862,11 +2222,11 @@ mod tests {
         );
 
         let conn = crate::database::lock_conn!(target.conn);
-        let providers = conn
-            .prepare("SELECT id FROM providers ORDER BY id")?
+        let mcps = conn
+            .prepare("SELECT id FROM mcp_servers ORDER BY id")?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(providers, vec!["live-provider"]);
+        assert_eq!(mcps, vec!["live-mcp"]);
         Ok(())
     }
 
@@ -1875,7 +2235,8 @@ mod tests {
     fn import_still_accepts_legacy_single_row_insert_exports() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
         // This schema is copied from the v3.8.3 tag. Its data statements use
-        // the historical one-row-per-INSERT format and omit all newer columns.
+        // the historical one-row-per-INSERT format and include deprecated
+        // provider statements that must be silently ignored during import.
         let legacy = format!(
             "{}\nPRAGMA foreign_keys=OFF;\nPRAGMA user_version=1;\nBEGIN TRANSACTION;\n{}
              INSERT INTO providers (
@@ -1897,24 +2258,15 @@ mod tests {
         let conn = crate::database::lock_conn!(target.conn);
         let user_version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         assert_eq!(user_version, crate::database::SCHEMA_VERSION);
-        let provider: (String, String) = conn.query_row(
-            "SELECT name, settings_config FROM providers WHERE id = 'legacy-provider'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        assert_eq!(
-            provider,
-            (
-                "Legacy Provider".into(),
-                "{\"anthropicApiKey\":\"sk-old\"}".into()
-            )
-        );
-        let cost_multiplier: String = conn.query_row(
-            "SELECT cost_multiplier FROM providers WHERE id = 'legacy-provider'",
+        let providers_exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'providers')",
             [],
             |row| row.get(0),
         )?;
-        assert_eq!(cost_multiplier, "1.0");
+        assert!(
+            !providers_exists,
+            "legacy providers table must be skipped on import"
+        );
         let skill_snapshot: String = conn.query_row(
             "SELECT value FROM settings WHERE key = 'skills_ssot_migration_snapshot'",
             [],
@@ -1924,6 +2276,180 @@ mod tests {
             skill_snapshot.contains("legacy-skill"),
             "重建 skills 表时必须保留旧数据迁移快照"
         );
+        Ok(())
+    }
+
+    #[test]
+    #[serial]
+    fn import_ignores_deprecated_tables_and_restores_retained_tables() -> Result<(), AppError> {
+        let _test_home = TestHomeGuard::new();
+        let legacy_sql = format!(
+            "{}\nPRAGMA foreign_keys=OFF;\nPRAGMA user_version=18;\nBEGIN TRANSACTION;\n\
+             DROP TABLE IF EXISTS providers;\n\
+             CREATE TABLE providers (id TEXT PRIMARY KEY, app_type TEXT NOT NULL, name TEXT NOT NULL, settings_config TEXT NOT NULL);\n\
+             INSERT INTO providers (id, app_type, name, settings_config) VALUES ('p1', 'claude', 'Old Provider', '{{}}');\n\
+             CREATE TABLE provider_endpoints (id INTEGER PRIMARY KEY AUTOINCREMENT, provider_id TEXT NOT NULL, url TEXT NOT NULL);\n\
+             INSERT INTO provider_endpoints (id, provider_id, url) VALUES (1, 'p1', 'https://example.com');\n\
+             CREATE TABLE proxy_config (app_type TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0);\n\
+             INSERT OR REPLACE INTO proxy_config (app_type, enabled) VALUES ('claude', 1);\n\
+             CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT NOT NULL);\n\
+             INSERT INTO profiles (id, name) VALUES ('prof-1', 'Work');\n\
+             CREATE TABLE profile_items (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL);\n\
+             INSERT INTO profile_items (id, profile_id) VALUES ('pi-1', 'prof-1');\n\
+             CREATE TABLE stream_check_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, provider_id TEXT NOT NULL);\n\
+             INSERT INTO stream_check_logs (id, provider_id) VALUES (1, 'p1');\n\
+             CREATE TABLE proxy_request_logs (request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL);\n\
+             INSERT INTO proxy_request_logs (request_id, provider_id) VALUES ('req-1', 'p1');\n\
+             CREATE TABLE model_pricing (model_id TEXT PRIMARY KEY, input_cost_per_million TEXT NOT NULL);\n\
+             INSERT INTO model_pricing (model_id, input_cost_per_million) VALUES ('claude-3', '3.0');\n\
+             CREATE TABLE usage_daily_rollups (date TEXT NOT NULL, model TEXT NOT NULL);\n\
+             INSERT INTO usage_daily_rollups (date, model) VALUES ('2026-01-01', 'claude-3');\n\
+             CREATE INDEX idx_providers_name ON providers(name);\n\
+             CREATE INDEX idx_profiles_name ON profiles(name);\n\
+             DELETE FROM sqlite_sequence;\n\
+             INSERT INTO sqlite_sequence (name, seq) VALUES ('provider_endpoints', 1);\n\
+             CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT NOT NULL, server_config TEXT NOT NULL, enabled_claude INTEGER NOT NULL DEFAULT 0);\n\
+             INSERT INTO mcp_servers (id, name, server_config, enabled_claude) VALUES ('mcp-keep', 'Kept MCP', '{{\"command\":\"npx\"}}', 1);\n\
+             CREATE TABLE prompts (id TEXT NOT NULL, app_type TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (id, app_type));\n\
+             INSERT INTO prompts (id, app_type, name, content) VALUES ('prompt-keep', 'claude', 'Kept Prompt', 'Example text;\nINSERT INTO providers (id) VALUES (''literal-not-stmt'');');\n\
+             CREATE TABLE skills (id TEXT PRIMARY KEY, installation_id TEXT, name TEXT NOT NULL, description TEXT, directory TEXT NOT NULL, repo_owner TEXT, repo_name TEXT, repo_branch TEXT DEFAULT 'main', readme_url TEXT, enabled_claude BOOLEAN NOT NULL DEFAULT 0, enabled_codex BOOLEAN NOT NULL DEFAULT 0, enabled_gemini BOOLEAN NOT NULL DEFAULT 0, enabled_grokbuild BOOLEAN NOT NULL DEFAULT 0, enabled_opencode BOOLEAN NOT NULL DEFAULT 0, enabled_mcode BOOLEAN NOT NULL DEFAULT 0, enabled_dsh BOOLEAN NOT NULL DEFAULT 0, enabled_hermes BOOLEAN NOT NULL DEFAULT 0, enabled_antigravity BOOLEAN NOT NULL DEFAULT 0, installed_at INTEGER NOT NULL DEFAULT 0, content_hash TEXT, updated_at INTEGER NOT NULL DEFAULT 0);\n\
+             INSERT INTO skills (id, name, directory, installed_at) VALUES ('skill-keep', 'Kept Skill', 'kept-skill', 1700000001);\n\
+             CREATE TABLE skill_repos (owner TEXT NOT NULL, name TEXT NOT NULL, branch TEXT NOT NULL DEFAULT 'main', enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (owner, name));\n\
+             INSERT INTO skill_repos (owner, name, branch, enabled) VALUES ('octo', 'skills', 'main', 1);\n\
+             CREATE TABLE skill_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, skills TEXT NOT NULL, sort_order INTEGER, created_at INTEGER, updated_at INTEGER);\n\
+             INSERT INTO skill_groups (id, name, skills) VALUES ('grp-1', 'Core', '[\"skill-keep\"]');\n\
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);\n\
+             INSERT INTO settings (key, value) VALUES ('legacy-theme', 'dark');\n\
+             COMMIT;\nPRAGMA foreign_keys=ON;\n",
+            super::MSKILLS_SQL_EXPORT_HEADER,
+        );
+
+        let sync_target = Database::memory()?;
+        sync_target.import_sql_string_for_sync(&legacy_sql)?;
+
+        {
+            let conn = crate::database::lock_conn!(sync_target.conn);
+            for deprecated in [
+                "providers",
+                "provider_endpoints",
+                "proxy_config",
+                "profiles",
+                "profile_items",
+                "stream_check_logs",
+                "proxy_request_logs",
+                "model_pricing",
+                "usage_daily_rollups",
+            ] {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                    [deprecated],
+                    |row| row.get(0),
+                )?;
+                assert!(
+                    !exists,
+                    "deprecated table `{deprecated}` must not exist after import"
+                );
+            }
+
+            let mcp_name: String = conn.query_row(
+                "SELECT name FROM mcp_servers WHERE id = 'mcp-keep'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(mcp_name, "Kept MCP");
+
+            let prompt_content: String = conn.query_row(
+                "SELECT content FROM prompts WHERE id = 'prompt-keep' AND app_type = 'claude'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert!(prompt_content.contains("INSERT INTO providers"));
+
+            let skill_name: String = conn.query_row(
+                "SELECT name FROM skills WHERE id = 'skill-keep'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(skill_name, "Kept Skill");
+
+            let repo_count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM skill_repos WHERE owner = 'octo' AND name = 'skills'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(repo_count, 1);
+
+            let group_name: String = conn.query_row(
+                "SELECT name FROM skill_groups WHERE id = 'grp-1'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(group_name, "Core");
+
+            let setting_val: String = conn.query_row(
+                "SELECT value FROM settings WHERE key = 'legacy-theme'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(setting_val, "dark");
+        }
+
+        // Also verify full/db-only SQL file import path ignores deprecated tables without error.
+        let file_target = Database::memory()?;
+        file_target.import_sql_string(&legacy_sql)?;
+        let conn = crate::database::lock_conn!(file_target.conn);
+        let providers_exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'providers')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(!providers_exists);
+        let mcp_name: String = conn.query_row(
+            "SELECT name FROM mcp_servers WHERE id = 'mcp-keep'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(mcp_name, "Kept MCP");
+        let setting_val: String = conn.query_row(
+            "SELECT value FROM settings WHERE key = 'legacy-theme'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(setting_val, "dark");
+        Ok(())
+    }
+
+    #[test]
+    #[serial]
+    fn export_excludes_deprecated_tables_even_if_present_in_sqlite() -> Result<(), AppError> {
+        let _test_home = TestHomeGuard::new();
+        let source = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(source.conn);
+            conn.execute_batch(
+                "CREATE TABLE providers (id TEXT PRIMARY KEY, name TEXT);
+                 INSERT INTO providers (id, name) VALUES ('p-old', 'Old');
+                 CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT);
+                 INSERT INTO profiles (id, name) VALUES ('prof-old', 'Old Profile');
+                 CREATE TABLE proxy_config (app_type TEXT PRIMARY KEY, enabled INTEGER);
+                 INSERT INTO proxy_config (app_type, enabled) VALUES ('claude', 1);
+                 INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('mcp-export', 'Exported MCP', '{}', 1);",
+            )?;
+        }
+
+        for sql in [
+            source.export_sql_string()?,
+            source.export_sql_string_for_sync()?,
+        ] {
+            assert!(!sql.contains("\"providers\""), "export leaked providers");
+            assert!(!sql.contains("\"profiles\""), "export leaked profiles");
+            assert!(
+                !sql.contains("\"proxy_config\""),
+                "export leaked proxy_config"
+            );
+            assert!(sql.contains("'mcp-export'"));
+        }
         Ok(())
     }
 
@@ -1939,15 +2465,15 @@ mod tests {
             let conn = crate::database::lock_conn!(db.conn);
             for i in 0..450 {
                 conn.execute(
-                    "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                     VALUES (?1, 'claude', 'p', '{}', '{}')",
+                    "INSERT INTO prompts (id, app_type, name, content)
+                     VALUES (?1, 'claude', 'p', 'body')",
                     [format!("p{i}")],
                 )?;
             }
         }
 
         let sql = db.export_sql_string()?;
-        let insert_count = sql.matches("INSERT INTO \"providers\"").count();
+        let insert_count = sql.matches("INSERT INTO \"prompts\"").count();
         assert_eq!(
             insert_count, 3,
             "450 行应合并为 3 条多行 INSERT（每批 200 行），实际 {insert_count} 条"
@@ -1957,11 +2483,11 @@ mod tests {
         target.import_sql_string(&sql)?;
         let conn = crate::database::lock_conn!(target.conn);
         let row_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM providers", [], |row| row.get(0))?;
+            conn.query_row("SELECT COUNT(*) FROM prompts", [], |row| row.get(0))?;
         assert_eq!(row_count, 450, "批次边界不得漏行或重复行");
         for boundary in [0, 199, 200, 399, 400, 449] {
             let exists: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM prompts WHERE id = ?1)",
                 [format!("p{boundary}")],
                 |row| row.get(0),
             )?;
@@ -2357,18 +2883,18 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(source.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('special', 'claude', ?1, ?2, '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('special', ?1, ?2, 1)",
                 rusqlite::params!["O'Brien,\n第二行 \"quoted\" 😀", "{\"key\": \"it's, ok\"}"],
             )?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('with-blob', 'claude', 'blob', X'00FF10', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('with-blob', 'blob', X'00FF10', 1)",
                 [],
             )?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta, category)
-                 VALUES ('with-null', 'claude', 'nullcat', '{}', '{}', NULL)",
+                "INSERT INTO mcp_servers (id, name, server_config, description, enabled_claude)
+                 VALUES ('with-null', 'nullcat', '{}', NULL, 0)",
                 [],
             )?;
         }
@@ -2378,72 +2904,92 @@ mod tests {
         target.import_sql_string(&sql)?;
 
         let conn = crate::database::lock_conn!(target.conn);
-        let name: String = conn.query_row(
-            "SELECT name FROM providers WHERE id = 'special'",
-            [],
-            |row| row.get(0),
-        )?;
+        let name: String =
+            conn.query_row("SELECT name FROM mcp_servers WHERE id = 'special'", [], |row| {
+                row.get(0)
+            })?;
         assert_eq!(name, "O'Brien,\n第二行 \"quoted\" 😀");
         let cfg: String = conn.query_row(
-            "SELECT settings_config FROM providers WHERE id = 'special'",
+            "SELECT server_config FROM mcp_servers WHERE id = 'special'",
             [],
             |row| row.get(0),
         )?;
         assert_eq!(cfg, "{\"key\": \"it's, ok\"}");
 
         let blob_type: String = conn.query_row(
-            "SELECT typeof(settings_config) FROM providers WHERE id = 'with-blob'",
+            "SELECT typeof(server_config) FROM mcp_servers WHERE id = 'with-blob'",
             [],
             |row| row.get(0),
         )?;
         assert_eq!(blob_type, "blob", "BLOB 存储类型必须在往返后保留");
         let blob: Vec<u8> = conn.query_row(
-            "SELECT settings_config FROM providers WHERE id = 'with-blob'",
+            "SELECT server_config FROM mcp_servers WHERE id = 'with-blob'",
             [],
             |row| row.get(0),
         )?;
         assert_eq!(blob, vec![0x00, 0xFF, 0x10]);
 
-        let category: Option<String> = conn.query_row(
-            "SELECT category FROM providers WHERE id = 'with-null'",
+        let description: Option<String> = conn.query_row(
+            "SELECT description FROM mcp_servers WHERE id = 'with-null'",
             [],
             |row| row.get(0),
         )?;
-        assert_eq!(category, None, "NULL 必须在往返后保留");
+        assert_eq!(description, None, "NULL 必须在往返后保留");
         Ok(())
     }
 
     #[test]
     #[serial]
-    fn full_sql_backup_still_round_trips_session_cursors() -> Result<(), AppError> {
+    fn full_sql_backup_still_round_trips_local_usage_and_projects() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
         let source = Database::memory()?;
+        source.apply_schema_migrations()?;
         {
             let conn = crate::database::lock_conn!(source.conn);
             conn.execute_batch(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('cursor-provider', 'claude', 'Cursor Provider', '{}', '{}');
-                 INSERT INTO session_log_sync (
-                     file_path, last_modified, last_line_offset, last_synced_at
-                 ) VALUES ('/local/sessions/manual-backup.jsonl', 11, 22, 33);",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('cursor-mcp', 'Cursor MCP', '{}', 1);
+                 INSERT INTO skill_usage_sync (
+                     file_path, last_modified, file_size, last_byte_offset,
+                     last_tail_fingerprint, context
+                 ) VALUES ('/local/sessions/manual-backup.jsonl', 11, 100, 22, 'fp-1', '{}');
+                 INSERT INTO projects (
+                     id, name, root_path, created_at, updated_at
+                 ) VALUES ('proj-1', 'Project One', '/tmp/proj-1', 100, 200);",
             )?;
         }
 
         let sql = source.export_sql_string()?;
+        assert!(sql.contains("'proj-1'"), "full SQL export must include projects");
         let target = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(target.conn);
+            conn.execute(
+                "INSERT INTO projects (
+                     id, name, root_path, created_at, updated_at
+                 ) VALUES ('local-proj', 'Local Project', '/tmp/local-proj', 1, 2)",
+                [],
+            )?;
+        }
         target.import_sql_string(&sql)?;
 
         let conn = crate::database::lock_conn!(target.conn);
         let cursor: (String, i64, i64, i64) = conn.query_row(
-            "SELECT file_path, last_modified, last_line_offset, last_synced_at
-             FROM session_log_sync",
+            "SELECT file_path, last_modified, last_byte_offset, file_size
+             FROM skill_usage_sync",
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         assert_eq!(
             cursor,
-            ("/local/sessions/manual-backup.jsonl".into(), 11, 22, 33,)
+            ("/local/sessions/manual-backup.jsonl".into(), 11, 22, 100)
         );
+        let local_proj: String = conn.query_row(
+            "SELECT name FROM projects WHERE id = 'local-proj'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(local_proj, "Local Project");
         Ok(())
     }
 
@@ -2465,30 +3011,28 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(remote_db.conn);
             conn.execute_batch(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('remote-provider', 'claude', 'Remote Provider', '{}', '{}');
-                 INSERT INTO proxy_request_logs (
-                     request_id, provider_id, app_type, model,
-                     input_tokens, output_tokens, total_cost_usd,
-                     latency_ms, status_code, created_at
-                 ) VALUES ('remote-request', 'remote-provider', 'claude', 'remote-model', 1, 1, '1', 1, 200, 1);
-                 INSERT INTO usage_daily_rollups (
-                     date, app_type, provider_id, model, request_count, success_count,
-                     input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                     total_cost_usd, avg_latency_ms
-                 ) VALUES ('2099-01-01', 'claude', 'remote-provider', 'remote-model', 1, 1, 1, 1, 0, 0, '1', 1);
-                 INSERT INTO stream_check_logs (
-                     provider_id, provider_name, app_type, status, success, message,
-                     response_time_ms, http_status, model_used, retry_count, tested_at
-                 ) VALUES ('remote-provider', 'Remote Provider', 'claude', 'failed', 0, 'remote', 1, 500, 'remote-model', 0, 1);
-                 INSERT INTO proxy_live_backup (app_type, original_config, backed_up_at)
-                 VALUES ('claude', 'remote-live', '2099-01-01');
-                 INSERT INTO provider_health (
-                     provider_id, app_type, is_healthy, consecutive_failures, updated_at
-                 ) VALUES ('remote-provider', 'claude', 0, 9, '2099-01-01');
-                 INSERT INTO session_log_sync (
-                     file_path, last_modified, last_line_offset, last_synced_at
-                 ) VALUES ('/remote/sessions/one.jsonl', 9, 99, 999);",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('remote-mcp', 'Remote MCP', '{}', 1);
+                 INSERT INTO skill_usage_events (
+                     event_id, dedup_key, skill_name, app, session_id, turn_id,
+                     used_at, source, evidence
+                 ) VALUES ('remote-ev', 'dedup-r', 'remote-skill', 'claude', 'sr', 'tr', 1, 'manual', 'r1');
+                 INSERT INTO skill_usage_sync (
+                     file_path, last_modified, file_size, last_byte_offset,
+                     last_tail_fingerprint, context
+                 ) VALUES ('/remote/sessions/one.jsonl', 9, 9, 99, 'fp-r', '{}');
+                 INSERT INTO projects (
+                     id, name, root_path, created_at, updated_at
+                 ) VALUES ('remote-proj', 'Remote Proj', '/remote/proj', 1, 1);
+                 INSERT INTO project_skill_deployments (
+                     id, project_id, target, directory, mode, deployed_at, updated_at
+                 ) VALUES ('remote-dep', 'remote-proj', 'claude', 'remote-skill', 'copy', 1, 1);
+                 INSERT INTO project_rule_snapshots (
+                     id, project_id, relative_path, file_existed, content, action, created_at
+                 ) VALUES ('remote-rule', 'remote-proj', 'CLAUDE.md', 1, 'remote', 'sync', 1);
+                 INSERT INTO skill_operation_journal (
+                     op_id, op_type, phase, payload_json, created_at, updated_at
+                 ) VALUES ('remote-op', 'install', 'done', '{}', 1, 1);",
             )?;
         }
         let remote_sql = remote_db.export_sql_string_for_sync()?;
@@ -2496,12 +3040,12 @@ mod tests {
         exported.execute_batch(&remote_sql)?;
         let skipped_counts: (i64, i64, i64, i64, i64, i64) = exported.query_row(
             "SELECT
-                (SELECT COUNT(*) FROM proxy_request_logs),
-                (SELECT COUNT(*) FROM stream_check_logs),
-                (SELECT COUNT(*) FROM provider_health),
-                (SELECT COUNT(*) FROM proxy_live_backup),
-                (SELECT COUNT(*) FROM usage_daily_rollups),
-                (SELECT COUNT(*) FROM session_log_sync)",
+                (SELECT COUNT(*) FROM skill_usage_events),
+                (SELECT COUNT(*) FROM skill_usage_sync),
+                (SELECT COUNT(*) FROM projects),
+                (SELECT COUNT(*) FROM project_skill_deployments),
+                (SELECT COUNT(*) FROM project_rule_snapshots),
+                (SELECT COUNT(*) FROM skill_operation_journal)",
             [],
             |row| {
                 Ok((
@@ -2520,75 +3064,48 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(local_db.conn);
             conn.execute_batch(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('local-provider', 'claude', 'Local Provider', '{}', '{}');
-                 INSERT INTO proxy_request_logs (
-                     request_id, provider_id, app_type, model,
-                     input_tokens, output_tokens, total_cost_usd,
-                     latency_ms, status_code, created_at
-                 ) VALUES ('req-1', 'local-provider', 'claude', 'claude-3', 100, 50, '0.01', 120, 200, 1000);
-                 INSERT INTO usage_daily_rollups (
-                     date, app_type, provider_id, model, request_count, success_count,
-                     input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                     total_cost_usd, avg_latency_ms
-                 ) VALUES ('2026-03-01', 'claude', 'local-provider', 'claude-3', 7, 7, 700, 350, 0, 0, '0.07', 120);
-                 INSERT INTO stream_check_logs (
-                     provider_id, provider_name, app_type, status, success, message,
-                     response_time_ms, http_status, model_used, retry_count, tested_at
-                 ) VALUES ('local-provider', 'Local Provider', 'claude', 'operational', 1, 'local-ok', 42, 200, 'claude-3', 0, 1000);
-                 INSERT INTO proxy_live_backup (app_type, original_config, backed_up_at)
-                 VALUES ('claude', '{\"local\":true}', '2026-03-01');
-                 INSERT INTO provider_health (
-                     provider_id, app_type, is_healthy, consecutive_failures, updated_at
-                 ) VALUES ('local-provider', 'claude', 1, 0, '2026-03-01');
-                 INSERT INTO session_log_sync (
-                     file_path, last_modified, last_line_offset, last_synced_at
-                 ) VALUES ('/local/sessions/one.jsonl', 10, 123, 456);",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('local-mcp', 'Local MCP', '{}', 1);
+                 INSERT INTO skill_usage_events (
+                     event_id, dedup_key, skill_name, app, session_id, turn_id,
+                     used_at, source, evidence
+                 ) VALUES ('local-ev', 'dedup-l', 'local-skill', 'claude', 'sl', 'tl', 1000, 'manual', 'l1');
+                 INSERT INTO skill_usage_sync (
+                     file_path, last_modified, file_size, last_byte_offset,
+                     last_tail_fingerprint, context
+                 ) VALUES ('/local/sessions/one.jsonl', 10, 10, 123, 'fp-l', '{}');
+                 INSERT INTO projects (
+                     id, name, root_path, created_at, updated_at
+                 ) VALUES ('local-proj', 'Local Proj', '/local/proj', 100, 100);
+                 INSERT INTO project_skill_deployments (
+                     id, project_id, target, directory, mode, deployed_at, updated_at
+                 ) VALUES ('local-dep', 'local-proj', 'claude', 'local-skill', 'copy', 100, 100);
+                 INSERT INTO project_rule_snapshots (
+                     id, project_id, relative_path, file_existed, content, action, created_at
+                 ) VALUES ('local-rule', 'local-proj', 'CLAUDE.md', 1, 'local', 'sync', 100);
+                 INSERT INTO skill_operation_journal (
+                     op_id, op_type, phase, payload_json, created_at, updated_at
+                 ) VALUES ('local-op', 'sync', 'done', '{}', 100, 100);",
             )?;
         }
 
         local_db.import_sql_string_for_sync(&remote_sql)?;
 
         let conn = crate::database::lock_conn!(local_db.conn);
-        let providers = conn
-            .prepare("SELECT id FROM providers ORDER BY id")?
+        let mcps = conn
+            .prepare("SELECT id FROM mcp_servers ORDER BY id")?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(providers, vec!["remote-provider"]);
+        assert_eq!(mcps, vec!["remote-mcp"]);
 
-        let preserved_counts: (i64, i64, i64, i64, i64) = conn.query_row(
+        let preserved_counts: (i64, i64, i64, i64, i64, i64) = conn.query_row(
             "SELECT
-                (SELECT COUNT(*) FROM proxy_request_logs),
-                (SELECT COUNT(*) FROM stream_check_logs),
-                (SELECT COUNT(*) FROM proxy_live_backup),
-                (SELECT COUNT(*) FROM usage_daily_rollups),
-                (SELECT COUNT(*) FROM session_log_sync)",
-            [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )?;
-        assert_eq!(
-            preserved_counts,
-            (1, 1, 1, 1, 1),
-            "同步导入必须替换配置，同时保留本机日志、Live 备份与会话游标"
-        );
-
-        let preserved_values: (String, String, i64, String, i64, String, i64) = conn.query_row(
-            "SELECT
-                (SELECT request_id FROM proxy_request_logs),
-                (SELECT model FROM proxy_request_logs),
-                (SELECT input_tokens FROM proxy_request_logs),
-                (SELECT date FROM usage_daily_rollups),
-                (SELECT request_count FROM usage_daily_rollups),
-                (SELECT message FROM stream_check_logs),
-                (SELECT response_time_ms FROM stream_check_logs)",
+                (SELECT COUNT(*) FROM skill_usage_events WHERE event_id = 'local-ev'),
+                (SELECT COUNT(*) FROM skill_usage_sync WHERE file_path = '/local/sessions/one.jsonl'),
+                (SELECT COUNT(*) FROM projects WHERE id = 'local-proj'),
+                (SELECT COUNT(*) FROM project_skill_deployments WHERE id = 'local-dep'),
+                (SELECT COUNT(*) FROM project_rule_snapshots WHERE id = 'local-rule'),
+                (SELECT COUNT(*) FROM skill_operation_journal WHERE op_id = 'local-op')",
             [],
             |row| {
                 Ok((
@@ -2598,47 +3115,13 @@ mod tests {
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
-                    row.get(6)?,
                 ))
             },
         )?;
         assert_eq!(
-            preserved_values,
-            (
-                "req-1".into(),
-                "claude-3".into(),
-                100,
-                "2026-03-01".into(),
-                7,
-                "local-ok".into(),
-                42,
-            )
-        );
-
-        let live_backup: (String, String) = conn.query_row(
-            "SELECT original_config, backed_up_at FROM proxy_live_backup WHERE app_type = 'claude'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        assert_eq!(
-            live_backup,
-            ("{\"local\":true}".into(), "2026-03-01".into())
-        );
-        let session_cursor: (String, i64, i64, i64) = conn.query_row(
-            "SELECT file_path, last_modified, last_line_offset, last_synced_at
-             FROM session_log_sync",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
-        assert_eq!(
-            session_cursor,
-            ("/local/sessions/one.jsonl".into(), 10, 123, 456)
-        );
-        let provider_health_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM provider_health", [], |row| row.get(0))?;
-        assert_eq!(
-            provider_health_count, 0,
-            "同步导入应清除可重建的本地 provider_health 状态"
+            preserved_counts,
+            (1, 1, 1, 1, 1, 1),
+            "同步导入必须替换配置，同时保留本机设备专属数据"
         );
         Ok(())
     }
@@ -2767,14 +3250,12 @@ mod tests {
         let _settings = SettingsGuard::with_backup_retain_count(10);
         let db = Database::init()?;
         let mut source_filenames = Vec::new();
-        for provider_id in ["first-source", "second-source"] {
+        for marker in ["first-source", "second-source"] {
             {
                 let conn = crate::database::lock_conn!(db.conn);
-                conn.execute("DELETE FROM providers", [])?;
                 conn.execute(
-                    "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                     VALUES (?1, 'claude', ?1, '{}', '{}')",
-                    [provider_id],
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('rename-marker', ?1)",
+                    [marker],
                 )?;
             }
             let source_path = db
@@ -2821,17 +3302,21 @@ mod tests {
             .map(|filename| backup_dir.join(filename))
             .find(|path| path.exists())
             .expect("the losing source must remain after the target collision");
-        let mut provider_ids = [&target_path, &remaining_source]
+        let mut markers = [&target_path, &remaining_source]
             .into_iter()
             .map(|path| -> Result<String, AppError> {
                 let conn =
                     Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-                conn.query_row("SELECT id FROM providers", [], |row| row.get(0))
-                    .map_err(AppError::from)
+                conn.query_row(
+                    "SELECT value FROM settings WHERE key = 'rename-marker'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(AppError::from)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        provider_ids.sort();
-        assert_eq!(provider_ids, vec!["first-source", "second-source"]);
+        markers.sort();
+        assert_eq!(markers, vec!["first-source", "second-source"]);
         Ok(())
     }
 
@@ -2843,8 +3328,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(remote_db.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('remote-provider', 'claude', 'Remote Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('remote-mcp', 'Remote MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -2854,8 +3339,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(local_db.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('local-provider', 'claude', 'Local Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('local-mcp', 'Local MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -2868,55 +3353,41 @@ mod tests {
                 // finished staging but before the main database is replaced.
                 let conn = crate::database::lock_conn!(local_db.conn);
                 conn.execute_batch(
-                    "INSERT INTO proxy_request_logs (
-                         request_id, provider_id, app_type, model,
-                         input_tokens, output_tokens, total_cost_usd,
-                         latency_ms, status_code, created_at
-                     ) VALUES ('late-request', 'local-provider', 'claude', 'late-model', 1, 1, '0', 1, 200, 1);
-                     INSERT INTO usage_daily_rollups (
-                         date, app_type, provider_id, model, request_count, success_count,
-                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                         total_cost_usd, avg_latency_ms
-                     ) VALUES ('2026-08-04', 'claude', 'local-provider', 'late-model', 1, 1, 1, 1, 0, 0, '0', 1);
-                     INSERT INTO stream_check_logs (
-                         provider_id, provider_name, app_type, status, success, message,
-                         response_time_ms, http_status, model_used, retry_count, tested_at
-                     ) VALUES ('local-provider', 'Local Provider', 'claude', 'operational', 1, 'late', 1, 200, 'late-model', 0, 1);
-                     INSERT INTO proxy_live_backup (app_type, original_config, backed_up_at)
-                     VALUES ('claude', 'late-live', '2026-08-04');
-                     INSERT INTO session_log_sync (
-                         file_path, last_modified, last_line_offset, last_synced_at
-                     ) VALUES ('/local/sessions/late.jsonl', 1, 2, 3);",
+                    "INSERT INTO skill_usage_events (
+                         event_id, dedup_key, skill_name, app, session_id, turn_id,
+                         used_at, source, evidence
+                     ) VALUES ('late-ev', 'dedup-late', 'late-skill', 'claude', 'sl', 'tl', 1, 'manual', 'late');
+                     INSERT INTO skill_usage_sync (
+                         file_path, last_modified, file_size, last_byte_offset,
+                         last_tail_fingerprint, context
+                     ) VALUES ('/local/sessions/late.jsonl', 1, 1, 2, 'fp-late', '{}');
+                     INSERT INTO projects (
+                         id, name, root_path, created_at, updated_at
+                     ) VALUES ('late-proj', 'Late Proj', '/local/late-proj', 1, 1);
+                     INSERT INTO skill_operation_journal (
+                         op_id, op_type, phase, payload_json, created_at, updated_at
+                     ) VALUES ('late-op', 'sync', 'done', '{}', 1, 1);",
                 )?;
                 Ok(())
             },
         )?;
 
         let conn = crate::database::lock_conn!(local_db.conn);
-        let providers = conn
-            .prepare("SELECT id FROM providers ORDER BY id")?
+        let mcps = conn
+            .prepare("SELECT id FROM mcp_servers ORDER BY id")?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(providers, vec!["remote-provider"]);
-        let preserved_counts: (i64, i64, i64, i64, i64) = conn.query_row(
+        assert_eq!(mcps, vec!["remote-mcp"]);
+        let preserved_counts: (i64, i64, i64, i64) = conn.query_row(
             "SELECT
-                (SELECT COUNT(*) FROM proxy_request_logs WHERE request_id = 'late-request'),
-                (SELECT COUNT(*) FROM usage_daily_rollups WHERE date = '2026-08-04'),
-                (SELECT COUNT(*) FROM stream_check_logs WHERE message = 'late'),
-                (SELECT COUNT(*) FROM proxy_live_backup WHERE original_config = 'late-live'),
-                (SELECT COUNT(*) FROM session_log_sync WHERE file_path = '/local/sessions/late.jsonl')",
+                (SELECT COUNT(*) FROM skill_usage_events WHERE event_id = 'late-ev'),
+                (SELECT COUNT(*) FROM skill_usage_sync WHERE file_path = '/local/sessions/late.jsonl'),
+                (SELECT COUNT(*) FROM projects WHERE id = 'late-proj'),
+                (SELECT COUNT(*) FROM skill_operation_journal WHERE op_id = 'late-op')",
             [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
-        assert_eq!(preserved_counts, (1, 1, 1, 1, 1));
+        assert_eq!(preserved_counts, (1, 1, 1, 1));
         Ok(())
     }
 
@@ -2928,8 +3399,8 @@ mod tests {
         {
             let conn = crate::database::lock_conn!(remote_db.conn);
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('remote-provider', 'claude', 'Remote Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('remote-mcp', 'Remote MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -2938,10 +3409,10 @@ mod tests {
         let local_db = Database::init()?;
         {
             let conn = crate::database::lock_conn!(local_db.conn);
-            conn.execute("DELETE FROM providers", [])?;
+            conn.execute("DELETE FROM mcp_servers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('local-provider', 'claude', 'Local Provider', '{}', '{}')",
+                "INSERT INTO mcp_servers (id, name, server_config, enabled_claude)
+                 VALUES ('local-mcp', 'Local MCP', '{}', 1)",
                 [],
             )?;
         }
@@ -2952,11 +3423,10 @@ mod tests {
             || {
                 let conn = crate::database::lock_conn!(local_db.conn);
                 conn.execute(
-                    "INSERT INTO proxy_request_logs (
-                         request_id, provider_id, app_type, model,
-                         input_tokens, output_tokens, total_cost_usd,
-                         latency_ms, status_code, created_at
-                     ) VALUES ('late-request', 'local-provider', 'claude', 'late-model', 1, 1, '0', 1, 200, 1)",
+                    "INSERT INTO skill_usage_events (
+                         event_id, dedup_key, skill_name, app, session_id, turn_id,
+                         used_at, source, evidence
+                     ) VALUES ('late-ev', 'dedup-late2', 'late-skill', 'claude', 'sl', 'tl', 1, 'manual', 'late')",
                     [],
                 )?;
                 Ok(())
@@ -2966,15 +3436,15 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(local_db.conn);
-            let live_provider: String =
-                conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?;
-            assert_eq!(live_provider, "remote-provider");
-            let late_request_count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM proxy_request_logs WHERE request_id = 'late-request'",
+            let live_mcp: String =
+                conn.query_row("SELECT id FROM mcp_servers", [], |row| row.get(0))?;
+            assert_eq!(live_mcp, "remote-mcp");
+            let late_event_count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM skill_usage_events WHERE event_id = 'late-ev'",
                 [],
                 |row| row.get(0),
             )?;
-            assert_eq!(late_request_count, 1);
+            assert_eq!(late_event_count, 1);
         }
 
         let safety_path = crate::config::get_app_config_dir()
@@ -2982,19 +3452,19 @@ mod tests {
             .join(format!("{safety_id}.db"));
         let safety_conn =
             Connection::open_with_flags(&safety_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let safety_provider: String =
-            safety_conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?;
+        let safety_mcp: String =
+            safety_conn.query_row("SELECT id FROM mcp_servers", [], |row| row.get(0))?;
         assert_eq!(
-            safety_provider, "local-provider",
-            "safety backup must capture the exact pre-import provider state"
+            safety_mcp, "local-mcp",
+            "safety backup must capture the exact pre-import mcp state"
         );
-        let safety_late_request_count: i64 = safety_conn.query_row(
-            "SELECT COUNT(*) FROM proxy_request_logs WHERE request_id = 'late-request'",
+        let safety_late_event_count: i64 = safety_conn.query_row(
+            "SELECT COUNT(*) FROM skill_usage_events WHERE event_id = 'late-ev'",
             [],
             |row| row.get(0),
         )?;
         assert_eq!(
-            safety_late_request_count, 1,
+            safety_late_event_count, 1,
             "safety backup must include writes that arrived after staging"
         );
         Ok(())
@@ -3009,10 +3479,8 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('restore-source', 'claude', 'Restore Source', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'restore-source')",
                 [],
             )?;
         }
@@ -3030,10 +3498,8 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('live-before-restore', 'claude', 'Live Before Restore', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'live-before-restore')",
                 [],
             )?;
         }
@@ -3063,18 +3529,25 @@ mod tests {
             "retain=1 may be exceeded temporarily to protect both recovery endpoints"
         );
 
-        let live_provider: String = {
+        let live_marker: String = {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'restore-marker'",
+                [],
+                |row| row.get(0),
+            )?
         };
-        assert_eq!(live_provider, "restore-source");
+        assert_eq!(live_marker, "restore-source");
 
         let safety_conn =
             Connection::open_with_flags(&safety_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let safety_provider: String =
-            safety_conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?;
+        let safety_marker: String = safety_conn.query_row(
+            "SELECT value FROM settings WHERE key = 'restore-marker'",
+            [],
+            |row| row.get(0),
+        )?;
         assert_eq!(
-            safety_provider, "live-before-restore",
+            safety_marker, "live-before-restore",
             "safety backup must exactly represent the live state being replaced"
         );
         Ok(())
@@ -3118,10 +3591,8 @@ mod tests {
         let db = Database::init()?;
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('restore-source', 'claude', 'Restore Source', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'restore-source')",
                 [],
             )?;
         }
@@ -3135,10 +3606,8 @@ mod tests {
             .into_owned();
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('live-before-restore', 'claude', 'Live Before Restore', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'live-before-restore')",
                 [],
             )?;
         }
@@ -3191,11 +3660,15 @@ mod tests {
             observed_safety_filename.as_deref(),
             Some(expected_safety_filename.as_str())
         );
-        let live_provider: String = {
+        let live_marker: String = {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'restore-marker'",
+                [],
+                |row| row.get(0),
+            )?
         };
-        assert_eq!(live_provider, "restore-source");
+        assert_eq!(live_marker, "restore-source");
         Ok(())
     }
 
@@ -3206,10 +3679,8 @@ mod tests {
         let db = Database::init()?;
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('live-provider', 'claude', 'Live Provider', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'live-value')",
                 [],
             )?;
         }
@@ -3228,11 +3699,15 @@ mod tests {
         db.restore_from_backup("corrupt.db")
             .expect_err("corrupt backup must be rejected");
 
-        let live_provider: String = {
+        let live_marker: String = {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'restore-marker'",
+                [],
+                |row| row.get(0),
+            )?
         };
-        assert_eq!(live_provider, "live-provider");
+        assert_eq!(live_marker, "live-value");
         let mut backups_after = Database::list_backups()?
             .into_iter()
             .map(|entry| entry.filename)
@@ -3253,10 +3728,8 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('future-source', 'claude', 'Future Source', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'future-source')",
                 [],
             )?;
         }
@@ -3278,10 +3751,8 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute("DELETE FROM providers", [])?;
             conn.execute(
-                "INSERT INTO providers (id, app_type, name, settings_config, meta)
-                 VALUES ('live-provider', 'claude', 'Live Provider', '{}', '{}')",
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('restore-marker', 'live-value')",
                 [],
             )?;
         }
@@ -3303,12 +3774,16 @@ mod tests {
             "unexpected error: {error}"
         );
 
-        let live_provider: String = {
+        let live_marker: String = {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.query_row("SELECT id FROM providers", [], |row| row.get(0))?
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'restore-marker'",
+                [],
+                |row| row.get(0),
+            )?
         };
         assert_eq!(
-            live_provider, "live-provider",
+            live_marker, "live-value",
             "failed staging validation must not replace the live database"
         );
 
@@ -3326,7 +3801,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn periodic_maintenance_runs_even_when_auto_backup_disabled() -> Result<(), AppError> {
+    fn periodic_backup_skips_when_auto_backup_disabled() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
 
         let settings = AppSettings {
@@ -3336,58 +3811,8 @@ mod tests {
         update_settings(settings).expect("disable auto backup");
 
         let db = Database::memory()?;
-        let now = chrono::Utc::now().timestamp();
-        let old_ts = now - 40 * 86400;
-        let old_stream_ts = now - 8 * 86400;
-
-        {
-            let conn = crate::database::lock_conn!(db.conn);
-            conn.execute(
-                "INSERT INTO proxy_request_logs (
-                    request_id, provider_id, app_type, model,
-                    input_tokens, output_tokens, total_cost_usd,
-                    latency_ms, status_code, created_at
-                ) VALUES ('old-req', 'p1', 'claude', 'claude-3', 100, 50, '0.01', 100, 200, ?1)",
-                [old_ts],
-            )?;
-            conn.execute(
-                "INSERT INTO stream_check_logs (
-                    provider_id, provider_name, app_type, status, success, message,
-                    response_time_ms, http_status, model_used, retry_count, tested_at
-                ) VALUES ('p1', 'Provider 1', 'claude', 'operational', 1, 'ok', 42, 200, 'claude-3', 0, ?1)",
-                [old_stream_ts],
-            )?;
-        }
-
         db.periodic_backup_if_needed()?;
-
-        let (remaining_request_logs, stream_logs, rollups): (i64, i64, i64) = {
-            let conn = crate::database::lock_conn!(db.conn);
-            let remaining_request_logs =
-                conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |row| {
-                    row.get(0)
-                })?;
-            let stream_logs =
-                conn.query_row("SELECT COUNT(*) FROM stream_check_logs", [], |row| {
-                    row.get(0)
-                })?;
-            let rollups =
-                conn.query_row("SELECT COUNT(*) FROM usage_daily_rollups", [], |row| {
-                    row.get(0)
-                })?;
-            (remaining_request_logs, stream_logs, rollups)
-        };
-
-        assert_eq!(
-            remaining_request_logs, 0,
-            "old request logs should still be pruned when auto backup is disabled"
-        );
-        assert_eq!(
-            stream_logs, 0,
-            "old stream check logs should still be pruned when auto backup is disabled"
-        );
-        assert_eq!(rollups, 1, "old request logs should be rolled up");
-
+        assert!(Database::list_backups()?.is_empty());
         Ok(())
     }
 

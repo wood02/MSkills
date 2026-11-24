@@ -11,7 +11,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,8 +78,9 @@ pub fn request_scan(db: Arc<Database>) -> Result<(), String> {
                 crate::config::get_claude_config_dir().join("plugins/cache"),
             )])
             .hook_plugins;
+            let known_skills = collect_known_skills(&db);
             for (index, (app, path)) in files.iter().enumerate() {
-                if let Err(error) = sync_file(&db, app, path, &hook_plugins) {
+                if let Err(error) = sync_file_with_skills(&db, app, path, &hook_plugins, &known_skills) {
                     log::warn!("[SKILL-USAGE] {}: {error}", path.display());
                     failed += 1;
                 }
@@ -139,28 +140,29 @@ fn collect_files(
 }
 
 fn collect_antigravity_transcripts(files: &mut Vec<(&'static str, PathBuf)>) {
-    let brain_dir = crate::antigravity_config::data_dir().join("brain");
-    let Ok(entries) = fs::read_dir(&brain_dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let conv_dir = entry.path();
-        if !conv_dir.is_dir() {
+    for brain_dir in crate::antigravity_config::all_brain_dirs() {
+        let Ok(entries) = fs::read_dir(&brain_dir) else {
             continue;
-        }
-        if conv_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|s| s.starts_with('.'))
-        {
-            continue;
-        }
-        let transcript = conv_dir
-            .join(".system_generated")
-            .join("logs")
-            .join("transcript.jsonl");
-        if transcript.is_file() {
-            files.push(("antigravity", transcript));
+        };
+        for entry in entries.flatten() {
+            let conv_dir = entry.path();
+            if !conv_dir.is_dir() {
+                continue;
+            }
+            if conv_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|s| s.starts_with('.'))
+            {
+                continue;
+            }
+            let transcript = conv_dir
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            if transcript.is_file() {
+                files.push(("antigravity", transcript));
+            }
         }
     }
 }
@@ -168,6 +170,7 @@ fn collect_antigravity_transcripts(files: &mut Vec<(&'static str, PathBuf)>) {
 const SESSION_HOOK: &str = "session_hook";
 /// One session start writes a row per hook of a plugin, a few seconds apart.
 const HOOK_LOAD_WINDOW_SECS: i64 = 60;
+const ANTIGRAVITY_PARSER_VERSION: u32 = 2;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Context {
@@ -178,6 +181,8 @@ struct Context {
     pending_slash: Option<(String, i64, String)>,
     #[serde(default)]
     last_tokens: Option<(u64, u64, u64)>,
+    #[serde(default)]
+    parser_version: u32,
 }
 
 #[derive(Debug)]
@@ -558,7 +563,67 @@ fn event(
     }
 }
 
+fn collect_known_skills(db: &Database) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if let Ok(installed) = db.get_all_installed_skills() {
+        for (_id, skill) in installed {
+            if let Some(dir_name) = name(&skill.directory) {
+                set.insert(dir_name);
+            }
+            if let Some(display_name) = name(&skill.name) {
+                set.insert(display_name);
+            }
+        }
+    }
+    let agy_skills_dir = crate::antigravity_config::config_dir().join("skills");
+    if let Ok(entries) = fs::read_dir(&agy_skills_dir) {
+        for entry in entries.flatten() {
+            if entry.path().is_dir() {
+                if let Some(dir_name) = entry.file_name().to_str().and_then(name) {
+                    set.insert(dir_name);
+                }
+            }
+        }
+    }
+    set
+}
+
+fn extract_dollar_skill_mentions(text: &str, known_skills: &HashSet<String>) -> Vec<String> {
+    if known_skills.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for raw_word in text.split_whitespace() {
+        let trimmed = raw_word.trim_matches(|c: char| !c.is_alphanumeric() && c != '$' && c != '-' && c != '_');
+        let Some(after_dollar) = trimmed.strip_prefix('$') else {
+            continue;
+        };
+        let ident = after_dollar.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+        if ident.is_empty() {
+            continue;
+        }
+        if let Some(skill) = name(ident) {
+            if known_skills.contains(&skill) && seen.insert(skill.clone()) {
+                found.push(skill);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
 fn parse_line(row: &Value, app: &str, context: &mut Context, fallback_id: &str) -> Vec<Event> {
+    parse_line_with_skills(row, app, context, fallback_id, &HashSet::new())
+}
+
+fn parse_line_with_skills(
+    row: &Value,
+    app: &str,
+    context: &mut Context,
+    fallback_id: &str,
+    known_skills: &HashSet<String>,
+) -> Vec<Event> {
     let payload = &row["payload"];
     if app == "codex" {
         if row["type"] == "session_meta" && context.session.is_empty() {
@@ -645,6 +710,7 @@ fn parse_line(row: &Value, app: &str, context: &mut Context, fallback_id: &str) 
             if let Some(content) = row.get("content").and_then(Value::as_str) {
                 let cleaned =
                     crate::session_manager::providers::antigravity::clean_user_input(content);
+                let mut matched_slash: Option<String> = None;
                 if let Some(first_word) = cleaned.split_whitespace().next() {
                     if let Some(cmd) = first_word.strip_prefix('/') {
                         let cmd = cmd.trim_end_matches(|c: char| {
@@ -664,8 +730,37 @@ fn parse_line(row: &Value, app: &str, context: &mut Context, fallback_id: &str) 
                                 0,
                                 0,
                             ));
+                            matched_slash = Some(skill.clone());
                             context.pending_slash = Some((skill, at, id_str));
                         }
+                    }
+                }
+                for (m_idx, skill) in extract_dollar_skill_mentions(&cleaned, known_skills)
+                    .into_iter()
+                    .enumerate()
+                {
+                    if matched_slash.as_deref() == Some(skill.as_str()) {
+                        continue;
+                    }
+                    let id_str = if m_idx == 0 && matched_slash.is_none() {
+                        format!("{session_id}:user-{step_index}")
+                    } else {
+                        format!("{session_id}:user-{step_index}:mention-{m_idx}")
+                    };
+                    events.push(event(
+                        context,
+                        app,
+                        &id_str,
+                        skill.clone(),
+                        at,
+                        true,
+                        "slash_command",
+                        0,
+                        0,
+                        0,
+                    ));
+                    if context.pending_slash.is_none() {
+                        context.pending_slash = Some((skill, at, id_str));
                     }
                 }
             }
@@ -1031,15 +1126,35 @@ fn fingerprint(file: &mut File, offset: u64) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(tail)))
 }
 
+fn metadata_modified_nanos(metadata: &fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
 fn sync_file(
     db: &Database,
     app: &str,
     path: &Path,
     hook_plugins: &HashMap<String, Option<String>>,
 ) -> Result<(), String> {
+    sync_file_with_skills(db, app, path, hook_plugins, &HashSet::new())
+}
+
+fn sync_file_with_skills(
+    db: &Database,
+    app: &str,
+    path: &Path,
+    hook_plugins: &HashMap<String, Option<String>>,
+    known_skills: &HashSet<String>,
+) -> Result<(), String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
-    let modified = crate::services::session_usage::metadata_modified_nanos(&metadata);
+    let modified = metadata_modified_nanos(&metadata);
     let file_path = path.to_string_lossy().to_string();
     let cursor = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -1051,6 +1166,7 @@ fn sync_file(
     let mut offset = 0;
     let mut context = Context::default();
     if app == "antigravity" {
+        context.parser_version = ANTIGRAVITY_PARSER_VERSION;
         if let Some(conv_id) = path
             .ancestors()
             .nth(3)
@@ -1062,11 +1178,17 @@ fn sync_file(
     }
     if let Some((last_modified, size, position, tail, stored_context)) = cursor {
         if position <= metadata.len() && fingerprint(&mut file, position)? == tail {
-            if modified == last_modified && size == metadata.len() {
-                return Ok(());
+            let parsed_context: Context =
+                serde_json::from_str(&stored_context).map_err(|e| e.to_string())?;
+            let needs_antigravity_rescan =
+                app == "antigravity" && parsed_context.parser_version < ANTIGRAVITY_PARSER_VERSION;
+            if !needs_antigravity_rescan {
+                if modified == last_modified && size == metadata.len() {
+                    return Ok(());
+                }
+                offset = position;
+                context = parsed_context;
             }
-            offset = position;
-            context = serde_json::from_str(&stored_context).map_err(|e| e.to_string())?;
         }
         // Rewritten files can be replayed safely: event IDs and activation keys are durable.
     }
@@ -1099,7 +1221,13 @@ fn sync_file(
         let id = format!("{:x}", Sha256::digest(&bytes));
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(row) => {
-                events.extend(parse_line(&row, app, &mut context, &id));
+                events.extend(parse_line_with_skills(
+                    &row,
+                    app,
+                    &mut context,
+                    &id,
+                    known_skills,
+                ));
                 if app == "claude" {
                     events.extend(session_hook_event(&row, &context, hook_plugins));
                 }
@@ -1405,13 +1533,15 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn migration_adds_independent_tables_without_changing_token_cursors() {
+    fn migration_adds_independent_tables_without_changing_existing_rows() {
         let db = Database::memory().unwrap();
         let conn = db.conn.lock().unwrap();
-        conn.execute_batch("DROP TABLE skill_usage_events; DROP TABLE skill_usage_sync;
-            INSERT INTO session_log_sync(file_path,last_modified,last_synced_at,last_byte_offset,last_tail_fingerprint)
-                VALUES ('token-log',123,456,789,42);
-            PRAGMA user_version=19;").unwrap();
+        conn.execute_batch(
+            "DROP TABLE skill_usage_events; DROP TABLE skill_usage_sync;
+            INSERT INTO settings(key, value) VALUES ('keep-me', 'ok');
+            PRAGMA user_version=19;",
+        )
+        .unwrap();
         Database::apply_schema_migrations_on_conn(&conn).unwrap();
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
@@ -1420,12 +1550,12 @@ mod tests {
         );
         assert_eq!(
             conn.query_row(
-                "SELECT last_byte_offset FROM session_log_sync WHERE file_path='token-log'",
+                "SELECT value FROM settings WHERE key='keep-me'",
                 [],
-                |row| row.get::<_, i64>(0)
+                |row| row.get::<_, String>(0)
             )
             .unwrap(),
-            789
+            "ok"
         );
         for table in ["skill_usage_sync", "skill_usage_events"] {
             assert_eq!(
@@ -1709,15 +1839,6 @@ mod tests {
             (2, 1, 1, 1)
         );
         assert_eq!(row.buckets, vec![1, 1]);
-        assert_eq!(
-            db.conn
-                .lock()
-                .unwrap()
-                .query_row("SELECT COUNT(*) FROM session_log_sync", [], |r| r
-                    .get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
     }
 
     fn hook_row(session: &str, attachment: Value) -> Value {
@@ -2059,5 +2180,82 @@ name: x
         assert_eq!(by_name["hunt"].count, 1);
         assert_eq!(by_name["hunt"].agent_count, 1);
         assert_eq!(by_name["hunt"].sessions, 1);
+    }
+
+    #[test]
+    fn antigravity_dollar_skill_mentions_count_only_known_skills() {
+        let (db, _dir, _path) = setup();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO skills(id,name,directory) VALUES ('impeccable','impeccable','impeccable')",
+                [],
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir
+            .path()
+            .join("conv-dollar")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        append(
+            &transcript,
+            &[
+                json!({
+                    "step_index": 0,
+                    "type": "USER_INPUT",
+                    "created_at": "2026-10-16T01:00:00Z",
+                    "content": "<USER_REQUEST>\n设计一下 $impeccable 忽略 $PATH 和 $100\n</USER_REQUEST>"
+                }),
+                json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "created_at": "2026-10-16T01:00:05Z",
+                    "input_tokens": 120,
+                    "output_tokens": 30,
+                    "tool_calls": [{
+                        "name": "read_file",
+                        "args": {
+                            "Path": "/Users/test/.gemini/config/skills/impeccable/SKILL.md"
+                        }
+                    }]
+                }),
+                json!({
+                    "step_index": 2,
+                    "type": "USER_INPUT",
+                    "created_at": "2026-10-16T01:02:00Z",
+                    "content": "<USER_REQUEST>\n$impeccable 再微调一下\n</USER_REQUEST>"
+                }),
+                json!({
+                    "step_index": 3,
+                    "type": "PLANNER_RESPONSE",
+                    "created_at": "2026-10-16T01:02:05Z",
+                    "input_tokens": 200,
+                    "output_tokens": 50
+                }),
+            ],
+        );
+
+        let mut known_skills = HashSet::new();
+        known_skills.insert("impeccable".to_string());
+        sync_file_with_skills(&db, "antigravity", &transcript, &HashMap::new(), &known_skills)
+            .unwrap();
+
+        let snapshot = get_usage(&db, &[1792108800, 1792195200]).unwrap();
+        let by_name: HashMap<_, _> = snapshot
+            .records
+            .into_iter()
+            .filter(|r| r.app == "antigravity")
+            .map(|r| (r.skill_name.clone(), r))
+            .collect();
+
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name["impeccable"].count, 2);
+        assert_eq!(by_name["impeccable"].manual_count, 2);
+        assert_eq!(by_name["impeccable"].input_tokens, 320);
+        assert_eq!(by_name["impeccable"].output_tokens, 80);
     }
 }

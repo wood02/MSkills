@@ -11,11 +11,20 @@ import McpFormModal from "@/components/mcp/McpFormModal";
 
 const toastErrorMock = vi.hoisted(() => vi.fn());
 const toastSuccessMock = vi.hoisted(() => vi.fn());
+const testSpecMock = vi.hoisted(() => vi.fn());
+const cancelTestMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const upsertMock = vi.hoisted(() => {
   const fn = vi.fn();
   fn.mockResolvedValue(undefined);
   return fn;
 });
+
+vi.mock("@/lib/api/mcp", () => ({
+  mcpApi: {
+    testSpec: (...args: unknown[]) => testSpecMock(...args),
+    cancelTest: (...args: unknown[]) => cancelTestMock(...args),
+  },
+}));
 
 vi.mock("sonner", () => ({
   toast: {
@@ -510,5 +519,56 @@ type = "stdio"
 
     resolveUpsert?.();
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it("支持保存前测试连接并展示工具详情与筛选", async () => {
+    testSpecMock.mockResolvedValueOnce({
+      status: "ok",
+      transport: "stdio",
+      latencyMs: 310,
+      checkedAt: 1000,
+      serverInfo: { name: "mock-mcp", version: "1.0.0", protocolVersion: "2025-03-26" },
+      toolCount: 2,
+      tools: [
+        {
+          name: "read_file",
+          title: "Read File",
+          description: "Read **UTF-8** contents from `disk`",
+          params: [{ name: "path", type: "string", required: true }],
+        },
+        {
+          name: "list_dir",
+          title: "List Dir",
+          description: "List directory entries",
+          params: [],
+        },
+      ],
+    });
+
+    renderForm();
+    fireEvent.change(screen.getByPlaceholderText("mcp.form.jsonPlaceholder"), {
+      target: { value: '{"type":"stdio","command":"npx"}' },
+    });
+
+    fireEvent.click(screen.getByText("mcp.health.testConnection"));
+
+    await waitFor(() => expect(testSpecMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("read_file")).toBeInTheDocument();
+    expect(screen.getByText("UTF-8").tagName).toBe("STRONG");
+    expect(screen.getByText("disk").tagName).toBe("CODE");
+    expect(screen.getByText("list_dir")).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByPlaceholderText("mcp.health.toolFilterPlaceholder"),
+      { target: { value: "disk" } },
+    );
+    expect(screen.getByText("read_file")).toBeInTheDocument();
+    expect(screen.queryByText("list_dir")).not.toBeInTheDocument();
+
+    // 修改配置后应提示结果已过期
+    fireEvent.change(screen.getByPlaceholderText("mcp.form.jsonPlaceholder"), {
+      target: { value: '{"type":"stdio","command":"uvx"}' },
+    });
+    expect(screen.getByText("mcp.health.staleResultHint")).toBeInTheDocument();
   });
 });

@@ -4385,7 +4385,7 @@ impl SkillService {
 
     /// 下载并解压 ZIP
     async fn download_and_extract(&self, url: &str, dest: &Path) -> Result<()> {
-        let client = crate::proxy::http_client::get();
+        let client = crate::http_client::get();
         let response = client.get(url).send().await?;
         if !response.status().is_success() {
             let status = response.status().as_u16().to_string();
@@ -5228,7 +5228,7 @@ impl SkillService {
         limit: usize,
         offset: usize,
     ) -> Result<SkillsShSearchResult> {
-        let client = crate::proxy::http_client::get();
+        let client = crate::http_client::get();
 
         let url = url::Url::parse_with_params(
             "https://skills.sh/api/search",
@@ -5292,7 +5292,7 @@ impl SkillService {
             SkillsShLeaderboardView::Hot => "hot",
         };
         // shortcut: public website feed; switch to the versioned API if its contract changes.
-        let response = crate::proxy::http_client::get()
+        let response = crate::http_client::get()
             .get(format!("https://www.skills.sh/api/skills/{view}/{page}"))
             .timeout(std::time::Duration::from_secs(10))
             .send()
@@ -6411,7 +6411,7 @@ mod tests {
                 .apps
                 .codex
         );
-        crate::services::profile::ProfileService::apply_skill_slot(
+        crate::services::skill_group::apply_skill_slot(
             &state,
             &AppType::Codex,
             std::slice::from_ref(&skill.id),

@@ -16,9 +16,13 @@ import { cn } from "@/lib/utils";
 interface FullScreenPanelProps {
   isOpen: boolean;
   title: string;
+  headerExtra?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  footerLeft?: React.ReactNode;
+  /** Render children directly into a full-height flex container (for split workbenches). */
+  fullBleedContent?: boolean;
   /** Entry/exit motion. Nested navigation panels can opt into a horizontal transition. */
   motionPreset?: "fade" | "slide-from-right";
   /**
@@ -58,9 +62,12 @@ const unlockBodyScroll = () => {
 export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
   isOpen,
   title,
+  headerExtra,
   onClose,
   children,
   footer,
+  footerLeft,
+  fullBleedContent = false,
   contentClassName,
   motionPreset = "fade",
 }) => {
@@ -175,24 +182,43 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
               <h2 className="text-lg font-semibold text-foreground select-none">
                 {title}
               </h2>
+              {headerExtra && (
+                <div
+                  className="flex items-center gap-2"
+                  style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+                >
+                  {headerExtra}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto scroll-overlay">
-            <div className={cn("px-6 py-6 space-y-6 w-full", contentClassName)}>
+          {fullBleedContent ? (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden border-t border-border-default">
               {children}
             </div>
-          </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto scroll-overlay">
+              <div
+                className={cn("px-6 py-6 space-y-6 w-full", contentClassName)}
+              >
+                {children}
+              </div>
+            </div>
+          )}
 
           {/* Footer */}
-          {footer && (
+          {(footer || footerLeft) && (
             <div
               className="flex-shrink-0 py-4 border-t border-border-default"
               style={{ backgroundColor: "hsl(var(--background))" }}
             >
-              <div className="px-6 flex items-center justify-end gap-3">
-                {footer}
+              <div className="px-6 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">{footerLeft}</div>
+                <div className="flex items-center justify-end gap-3">
+                  {footer}
+                </div>
               </div>
             </div>
           )}

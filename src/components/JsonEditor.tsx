@@ -24,6 +24,7 @@ interface JsonEditorProps {
   height?: string | number;
   showMinimap?: boolean; // 添加此属性以防未来使用
   readOnly?: boolean;
+  hideFormatButton?: boolean;
 }
 
 function minimalTextChange(current: string, next: string) {
@@ -94,6 +95,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
   language = "json",
   height,
   readOnly = false,
+  hideFormatButton = false,
 }) => {
   const { t } = useTranslation();
   const editorRef = useRef<HTMLDivElement>(null);
@@ -368,7 +370,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
         }}
         className={isFullHeight ? "flex-1 min-h-0" : ""}
       />
-      {language === "json" && !readOnly && (
+      {language === "json" && !readOnly && !hideFormatButton && (
         <button
           type="button"
           onClick={handleFormat}

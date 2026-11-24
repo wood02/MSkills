@@ -12,9 +12,6 @@ pub(crate) const LEGACY_DATABASE: &str = "cc-switch.db";
 pub(crate) const LEGACY_SQL_HEADER: &str = "-- CC Switch SQLite 导出";
 pub(crate) const LEGACY_SYNC_FORMAT: &str = "cc-switch-webdav-sync";
 pub(crate) const LEGACY_SYNC_ROOT: &str = "cc-switch-sync";
-pub(crate) const LEGACY_CODEX_PROVIDER: &str = "ccswitch";
-pub(crate) const LEGACY_OFFICIAL_ROUTE: &str = "cc-switch-official";
-pub(crate) const LEGACY_MODEL_CATALOG: &str = "cc-switch-model-catalog.json";
 pub(crate) const LEGACY_APP_NAME: &str = "CC Switch";
 
 pub(crate) fn env_var(name: &str) -> Result<String, env::VarError> {

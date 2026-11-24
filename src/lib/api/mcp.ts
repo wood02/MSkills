@@ -5,6 +5,7 @@ import type {
   McpServerSpec,
   McpServersMap,
   McpStatus,
+  McpTestResult,
 } from "@/types";
 import type { AppId } from "./types";
 
@@ -125,5 +126,35 @@ export const mcpApi = {
    */
   async importFromApps(): Promise<number> {
     return await invoke("import_mcp_from_apps");
+  },
+
+  /**
+   * 测试已保存的 MCP 服务器连通性与工具列表
+   */
+  async testServer(id: string, testId?: string): Promise<McpTestResult> {
+    return await invoke("test_mcp_server", {
+      id,
+      ...(testId ? { testId } : {}),
+    });
+  },
+
+  /**
+   * 测试未保存的 MCP 规范草稿（用于表单保存前校验）
+   */
+  async testSpec(
+    spec: McpServerSpec | Record<string, any>,
+    testId?: string,
+  ): Promise<McpTestResult> {
+    return await invoke("test_mcp_spec", {
+      spec,
+      ...(testId ? { testId } : {}),
+    });
+  },
+
+  /**
+   * 取消指定 testId 的在途 MCP 探测
+   */
+  async cancelTest(testId: string): Promise<boolean> {
+    return await invoke("cancel_mcp_test", { testId });
   },
 };

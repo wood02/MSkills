@@ -209,8 +209,13 @@ mod tests {
         assert!(db.delete_skill_group("a")?);
         assert!(!db.delete_skill_group("a")?);
         assert!(db.get_skill_group("a")?.is_none());
-        // 与项目表互不相干
-        assert!(db.get_all_profiles()?.is_empty());
+        // 与项目工作区表互不相干
+        let project_count: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))?;
+        assert_eq!(project_count, 0);
         Ok(())
     }
 

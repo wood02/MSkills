@@ -10,7 +10,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
-import { piApi } from "@/lib/api/pi";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { SessionMessage, SessionMeta } from "@/types";
 import { setSessionFixtures } from "../msw/state";
@@ -267,10 +266,12 @@ describe("SessionManagerPage", () => {
   });
 
   it("surfaces a relative Pi sessionDir instead of presenting an empty scan as authoritative", async () => {
-    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
-      status: "requires_project_context",
-      configuredPath: ".pi/sessions",
-    });
+    const discovery = vi
+      .spyOn(sessionsApi, "getPiSessionDiscovery")
+      .mockResolvedValue({
+        status: "requires_project_context",
+        configuredPath: ".pi/sessions",
+      });
 
     renderPage("pi");
 

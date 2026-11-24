@@ -1,6 +1,5 @@
 use mskills_lib::{
-    AppType, McpApps, McpServer, McpService, Prompt, PromptService, Provider, ProviderService,
-    SkillGroupService, SkillService,
+    AppType, McpApps, McpServer, McpService, Prompt, PromptService, SkillGroupService, SkillService,
 };
 use serde_json::json;
 use std::fs;
@@ -33,18 +32,6 @@ async fn dsh_directory_override_routes_native_features_and_can_be_reset() {
             .unwrap(),
         default_dir
     );
-    let provider = Provider::with_id(
-        "gateway".into(),
-        "Gateway".into(),
-        json!({"api":"openai-completions","baseURL":"https://example.com/v1","apiKey":"test-only-key","models":[{"id":"model"}]}),
-        None,
-    );
-    ProviderService::add(&state, AppType::Dsh, provider, true).unwrap();
-    assert!(custom
-        .path()
-        .join("profiles/web/cordis.patch.yml")
-        .is_file());
-    assert!(custom.path().join(".credentials.yaml").is_file());
 
     McpService::upsert_server(
         &state,
@@ -111,7 +98,7 @@ async fn dsh_directory_override_routes_native_features_and_can_be_reset() {
 }
 
 #[test]
-fn dsh_provider_mcp_prompt_and_skill_group_lifecycle() {
+fn dsh_mcp_prompt_and_skill_group_lifecycle() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
     let state = create_test_state().unwrap();
@@ -119,51 +106,6 @@ fn dsh_provider_mcp_prompt_and_skill_group_lifecycle() {
     let profile = home.join("profiles/web");
     fs::create_dir_all(&profile).unwrap();
     let path = profile.join("cordis.patch.yml");
-    fs::write(&path, "- id: untouched\n  config: {enabled: true}\n").unwrap();
-    let provider = Provider::with_id(
-        "gateway".into(),
-        "Gateway".into(),
-        json!({"api":"openai-completions","baseURL":"https://example.com/v1","apiKey":"local-test-key","models":[{"id":"model"}]}),
-        None,
-    );
-    ProviderService::add(&state, AppType::Dsh, provider.clone(), false).unwrap();
-    assert!(!fs::read_to_string(&path).unwrap().contains("llm-pi-ai"));
-    ProviderService::switch(&state, AppType::Dsh, &provider.id).unwrap();
-    assert!(ProviderService::current(&state, AppType::Dsh)
-        .unwrap()
-        .is_empty());
-    let listed = ProviderService::list(&state, AppType::Dsh).unwrap();
-    assert_eq!(
-        listed["gateway"].meta.as_ref().unwrap().live_config_managed,
-        Some(true)
-    );
-    assert!(listed["gateway"].settings_config.get("apiKey").is_none());
-    assert!(fs::read_to_string(home.join(".credentials.yaml"))
-        .unwrap()
-        .contains("local-test-key"));
-    assert!(!fs::read_to_string(&path)
-        .unwrap()
-        .contains("local-test-key"));
-    let mut edited = listed["gateway"].clone();
-    edited.name = "Renamed".into();
-    edited.settings_config["displayName"] = json!("Renamed");
-    ProviderService::update(&state, AppType::Dsh, None, edited).unwrap();
-    assert_eq!(
-        ProviderService::list(&state, AppType::Dsh).unwrap()["gateway"].name,
-        "Renamed"
-    );
-    ProviderService::remove_from_live_config(&state, AppType::Dsh, "gateway").unwrap();
-    assert_eq!(
-        ProviderService::list(&state, AppType::Dsh).unwrap()["gateway"]
-            .meta
-            .as_ref()
-            .unwrap()
-            .live_config_managed,
-        Some(false)
-    );
-    ProviderService::switch(&state, AppType::Dsh, "gateway").unwrap();
-    ProviderService::delete(&state, AppType::Dsh, "gateway").unwrap();
-    assert!(state.db.get_all_providers("dsh").unwrap().is_empty());
     let server = McpServer {
         id: "echo".into(),
         name: "Echo".into(),

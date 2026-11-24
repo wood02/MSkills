@@ -117,3 +117,9 @@ pub async fn delete_sessions(
         .await
         .map_err(|e| format!("Failed to delete sessions: {e}"))
 }
+
+#[tauri::command]
+pub(crate) fn get_pi_session_discovery() -> crate::session_manager::providers::pi::PiSessionDiscovery
+{
+    crate::session_manager::providers::pi::session_discovery()
+}

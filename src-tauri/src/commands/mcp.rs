@@ -199,3 +199,40 @@ pub async fn toggle_mcp_app(
 pub async fn import_mcp_from_apps(state: State<'_, AppState>) -> Result<usize, String> {
     McpService::import_from_all_apps(&state).map_err(|e| e.to_string())
 }
+
+/// 测试已保存 MCP 服务器的连通性与可用工具
+#[tauri::command]
+pub async fn test_mcp_server(
+    state: State<'_, AppState>,
+    id: String,
+    test_id: Option<String>,
+) -> Result<crate::mcp::probe::McpTestResult, String> {
+    let server = {
+        let servers = state.db.get_all_mcp_servers().map_err(|e| e.to_string())?;
+        servers
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("MCP 服务器 '{id}' 不存在"))?
+    };
+
+    crate::mcp::probe::probe_spec(&server.server, test_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 测试未保存的 MCP 规范草稿（用于表单保存前校验）
+#[tauri::command]
+pub async fn test_mcp_spec(
+    spec: serde_json::Value,
+    test_id: Option<String>,
+) -> Result<crate::mcp::probe::McpTestResult, String> {
+    crate::mcp::probe::probe_spec(&spec, test_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 取消指定 test_id 的在途 MCP 探测
+#[tauri::command]
+pub async fn cancel_mcp_test(test_id: String) -> Result<bool, String> {
+    Ok(crate::mcp::probe::cancel_test(&test_id))
+}

@@ -27,13 +27,6 @@ export interface WebDavTestResult {
   message?: string;
 }
 
-export interface CodexUnifyHistoryRestoreResult {
-  restoredJsonlFiles: number;
-  restoredStateRows: number;
-  /** 还原被跳过的原因（如当前目录没有账本）；存在时不应报成功 */
-  skippedReason?: string;
-}
-
 export interface WebDavSyncResult {
   status: string;
 }
@@ -47,14 +40,8 @@ export const settingsApi = {
     return await invoke("save_settings", { settings });
   },
 
-  /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
-  async hasCodexUnifyHistoryBackup(): Promise<boolean> {
-    return await invoke("has_codex_unify_history_backup");
-  },
-
-  /** 按迁移备份账本把当时迁入共享桶的官方会话还原回 openai 桶（幂等） */
-  async restoreCodexUnifiedHistory(): Promise<CodexUnifyHistoryRestoreResult> {
-    return await invoke("restore_codex_unified_history");
+  async updateTrayMenu(): Promise<boolean> {
+    return await invoke("update_tray_menu");
   },
 
   async restart(): Promise<boolean> {
@@ -77,10 +64,6 @@ export const settingsApi = {
     return await invoke("get_config_dir", { app: appId, useDefault });
   },
 
-  async openConfigFolder(appId: AppId): Promise<void> {
-    await invoke("open_config_folder", { app: appId });
-  },
-
   async pickDirectory(defaultPath?: string): Promise<string | null> {
     return await invoke("pick_directory", { defaultPath });
   },
@@ -89,31 +72,12 @@ export const settingsApi = {
     return await invoke("pick_directory", { defaultPath });
   },
 
-  async getClaudeCodeConfigPath(): Promise<string> {
-    return await invoke("get_claude_code_config_path");
-  },
-
-  async getAppConfigPath(): Promise<string> {
-    return await invoke("get_app_config_path");
-  },
-
-  async openAppConfigFolder(): Promise<void> {
-    await invoke("open_app_config_folder");
-  },
-
   async getAppConfigDirOverride(): Promise<string | null> {
     return await invoke("get_app_config_dir_override");
   },
 
   async setAppConfigDirOverride(path: string | null): Promise<boolean> {
     return await invoke("set_app_config_dir_override", { path });
-  },
-
-  async applyClaudePluginConfig(options: {
-    official: boolean;
-  }): Promise<boolean> {
-    const { official } = options;
-    return await invoke("apply_claude_plugin_config", { official });
   },
 
   async listClaudeCodePlugins(): Promise<ClaudeCodePlugin[]> {
@@ -229,16 +193,6 @@ export const settingsApi = {
     return await invoke("s3_sync_fetch_remote_info");
   },
 
-  async syncCurrentProvidersLive(): Promise<void> {
-    const result = (await invoke("sync_current_providers_live")) as {
-      success?: boolean;
-      message?: string;
-    };
-    if (!result?.success) {
-      throw new Error(result?.message || "Sync current providers failed");
-    }
-  },
-
   async openExternal(url: string): Promise<void> {
     try {
       const u = new URL(url);
@@ -254,10 +208,6 @@ export const settingsApi = {
 
   async setAutoLaunch(enabled: boolean): Promise<boolean> {
     return await invoke("set_auto_launch", { enabled });
-  },
-
-  async getAutoLaunchStatus(): Promise<boolean> {
-    return await invoke("get_auto_launch_status");
   },
 
   async getToolVersions(
@@ -303,22 +253,6 @@ export const settingsApi = {
     return await invoke("probe_tool_installations", { tools });
   },
 
-  async getRectifierConfig(): Promise<RectifierConfig> {
-    return await invoke("get_rectifier_config");
-  },
-
-  async setRectifierConfig(config: RectifierConfig): Promise<boolean> {
-    return await invoke("set_rectifier_config", { config });
-  },
-
-  async getOptimizerConfig(): Promise<OptimizerConfig> {
-    return await invoke("get_optimizer_config");
-  },
-
-  async setOptimizerConfig(config: OptimizerConfig): Promise<boolean> {
-    return await invoke("set_optimizer_config", { config });
-  },
-
   async getLogConfig(): Promise<LogConfig> {
     return await invoke("get_log_config");
   },
@@ -348,20 +282,6 @@ export interface ToolInstallationReport {
   anchored: boolean;
 }
 
-export interface RectifierConfig {
-  enabled: boolean;
-  requestThinkingSignature: boolean;
-  requestThinkingBudget: boolean;
-  requestMediaFallback: boolean;
-  requestMediaHeuristic: boolean;
-}
-
-export interface OptimizerConfig {
-  enabled: boolean;
-  thinkingOptimizer: boolean;
-  cacheInjection: boolean;
-}
-
 export interface LogConfig {
   enabled: boolean;
   level: "error" | "warn" | "info" | "debug" | "trace";
@@ -380,10 +300,6 @@ export const backupsApi = {
 
   async listDbBackups(): Promise<BackupEntry[]> {
     return await invoke("list_db_backups");
-  },
-
-  async restoreDbBackup(filename: string): Promise<string> {
-    return await invoke("restore_db_backup", { filename });
   },
 
   async restoreDbBackupWithReport(

@@ -13,36 +13,36 @@ const PROVIDER_ID: &str = "antigravity";
 const MAX_SUMMARY_CHARS: usize = 160;
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let brain_dir = crate::antigravity_config::data_dir().join("brain");
-    let Ok(entries) = fs::read_dir(&brain_dir) else {
-        return Vec::new();
-    };
-
     let mut sessions = Vec::new();
-    for entry in entries.flatten() {
-        let conv_dir = entry.path();
-        if !conv_dir.is_dir() {
-            continue;
-        }
-        let Some(conv_id) = conv_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.starts_with('.'))
-            .map(str::to_string)
-        else {
+    for brain_dir in crate::antigravity_config::all_brain_dirs() {
+        let Ok(entries) = fs::read_dir(&brain_dir) else {
             continue;
         };
+        for entry in entries.flatten() {
+            let conv_dir = entry.path();
+            if !conv_dir.is_dir() {
+                continue;
+            }
+            let Some(conv_id) = conv_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.starts_with('.'))
+                .map(str::to_string)
+            else {
+                continue;
+            };
 
-        let transcript_path = conv_dir
-            .join(".system_generated")
-            .join("logs")
-            .join("transcript.jsonl");
-        if !transcript_path.is_file() {
-            continue;
-        }
+            let transcript_path = conv_dir
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            if !transcript_path.is_file() {
+                continue;
+            }
 
-        if let Some(meta) = parse_session_meta(&transcript_path, conv_id) {
-            sessions.push(meta);
+            if let Some(meta) = parse_session_meta(&transcript_path, conv_id) {
+                sessions.push(meta);
+            }
         }
     }
 

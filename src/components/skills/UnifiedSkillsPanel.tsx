@@ -200,7 +200,7 @@ const UnifiedSkillsPanel = React.forwardRef<
   );
   // "all" | "local" | "owner/repo"
   const [sourceFilter, setSourceFilter] = useViewState("skills.source", "all");
-  const [sortOrder, setSortOrder] = useViewState("skills.sort", "name");
+  const [sortOrder, setSortOrder] = useViewState("skills.sort", "usage");
   const [usageRange, setUsageRange] = useViewState<SkillUsageRange>(
     "skills.usageRange",
     "day",
@@ -1099,14 +1099,14 @@ const UnifiedSkillsPanel = React.forwardRef<
       aria-label={t("skills.updateNotice.title", {
         count: applicableSkillUpdates.length,
       })}
-      className="relative flex flex-wrap items-center justify-between gap-3 border-b border-sky-500/20 bg-sky-500/[0.045] px-4 py-2.5"
+      className="relative flex flex-wrap items-center justify-between gap-3 border-b border-[#ede9e0] bg-[#fdfbf7] px-4 py-2.5 dark:border-[#38332c] dark:bg-[#262421]"
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-sky-700 dark:text-sky-300">
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-foreground">
           {isUpdatingAll ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600 dark:text-amber-400" />
           ) : (
-            <ArrowUpCircle className="h-3.5 w-3.5" />
+            <ArrowUpCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
           )}
           <span>
             {isUpdatingAll && updateProgress
@@ -1133,7 +1133,7 @@ const UnifiedSkillsPanel = React.forwardRef<
                 title={t("skills.updateNotice.viewSkillHint", {
                   name: update.name,
                 })}
-                className="inline-flex h-5 max-w-[11rem] items-center truncate rounded border border-sky-500/25 bg-background/90 px-1.5 font-mono text-[11px] text-foreground transition-colors hover:border-sky-500/60 hover:text-sky-700 disabled:cursor-default disabled:opacity-70 dark:hover:text-sky-300"
+                className="inline-flex h-5 max-w-[11rem] items-center truncate rounded border border-[#e7e2d7] bg-background/95 px-1.5 font-mono text-[11px] text-foreground shadow-[0_1px_0_rgba(0,0,0,0.025)] transition-colors hover:border-amber-500/50 hover:text-amber-800 disabled:cursor-default disabled:opacity-70 dark:border-[#403a32] dark:shadow-none dark:hover:border-amber-400/50 dark:hover:text-amber-300"
               >
                 {update.name}
               </button>
@@ -1143,7 +1143,7 @@ const UnifiedSkillsPanel = React.forwardRef<
             <button
               type="button"
               onClick={() => setUpdateChipsExpanded((prev) => !prev)}
-              className="inline-flex h-5 items-center rounded border border-dashed border-sky-500/35 px-1.5 text-[11px] font-medium tabular-nums text-sky-700 transition-colors hover:bg-sky-500/10 dark:text-sky-300"
+              className="inline-flex h-5 items-center rounded border border-dashed border-amber-500/35 px-1.5 text-[11px] font-medium tabular-nums text-amber-800 transition-colors hover:bg-amber-500/10 dark:border-amber-400/35 dark:text-amber-300"
             >
               {updateChipsExpanded
                 ? t("skills.updateNotice.collapse")
@@ -1164,8 +1164,8 @@ const UnifiedSkillsPanel = React.forwardRef<
           className={cn(
             "h-7 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-60",
             activeOnlyUpdatable
-              ? "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
-              : "border-border bg-background text-muted-foreground hover:border-sky-500/30 hover:text-foreground",
+              ? "border-amber-600/35 bg-amber-500/[0.12] text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300"
+              : "border-border bg-background text-muted-foreground hover:border-amber-500/35 hover:text-foreground",
           )}
         >
           {t("skills.updateNotice.onlyUpdatable")}
@@ -1174,7 +1174,12 @@ const UnifiedSkillsPanel = React.forwardRef<
           type="button"
           variant="outline"
           size="sm"
-          className="h-7 gap-1 border-sky-500/35 bg-sky-500/10 px-2.5 text-xs font-semibold tabular-nums text-sky-700 hover:bg-sky-500/20 disabled:opacity-80 dark:text-sky-300"
+          className={cn(
+            "h-7 gap-1 px-2.5 text-xs tabular-nums transition-colors disabled:opacity-90",
+            isUpdatingAll
+              ? "border-amber-600/22 bg-amber-500/[0.07] font-medium text-amber-900/85 dark:border-amber-400/22 dark:bg-amber-500/10 dark:text-amber-200/90"
+              : "border-amber-600/30 bg-amber-500/[0.12] font-semibold text-amber-800 hover:border-amber-600/45 hover:bg-amber-500/[0.18] hover:text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/[0.16] dark:text-amber-300 dark:hover:border-amber-400/50 dark:hover:bg-amber-500/[0.22] dark:hover:text-amber-200",
+          )}
           onClick={handleUpdateAll}
           disabled={interactionBlocked}
         >
@@ -1200,7 +1205,7 @@ const UnifiedSkillsPanel = React.forwardRef<
             }}
             title={t("skills.updateNotice.dismiss")}
             aria-label={t("skills.updateNotice.dismiss")}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1210,10 +1215,10 @@ const UnifiedSkillsPanel = React.forwardRef<
       {isUpdatingAll && updateProgress && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-sky-500/15"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-amber-600/10 dark:bg-amber-400/12"
         >
           <div
-            className="h-full bg-sky-500 transition-all duration-300 ease-out"
+            className="h-full bg-amber-600/80 transition-all duration-300 ease-out dark:bg-amber-400/80"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
