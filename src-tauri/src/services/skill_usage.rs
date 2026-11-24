@@ -80,7 +80,9 @@ pub fn request_scan(db: Arc<Database>) -> Result<(), String> {
             .hook_plugins;
             let known_skills = collect_known_skills(&db);
             for (index, (app, path)) in files.iter().enumerate() {
-                if let Err(error) = sync_file_with_skills(&db, app, path, &hook_plugins, &known_skills) {
+                if let Err(error) =
+                    sync_file_with_skills(&db, app, path, &hook_plugins, &known_skills)
+                {
                     log::warn!("[SKILL-USAGE] {}: {error}", path.display());
                     failed += 1;
                 }
@@ -595,11 +597,13 @@ fn extract_dollar_skill_mentions(text: &str, known_skills: &HashSet<String>) -> 
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     for raw_word in text.split_whitespace() {
-        let trimmed = raw_word.trim_matches(|c: char| !c.is_alphanumeric() && c != '$' && c != '-' && c != '_');
+        let trimmed = raw_word
+            .trim_matches(|c: char| !c.is_alphanumeric() && c != '$' && c != '-' && c != '_');
         let Some(after_dollar) = trimmed.strip_prefix('$') else {
             continue;
         };
-        let ident = after_dollar.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+        let ident =
+            after_dollar.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
         if ident.is_empty() {
             continue;
         }
@@ -2241,8 +2245,14 @@ name: x
 
         let mut known_skills = HashSet::new();
         known_skills.insert("impeccable".to_string());
-        sync_file_with_skills(&db, "antigravity", &transcript, &HashMap::new(), &known_skills)
-            .unwrap();
+        sync_file_with_skills(
+            &db,
+            "antigravity",
+            &transcript,
+            &HashMap::new(),
+            &known_skills,
+        )
+        .unwrap();
 
         let snapshot = get_usage(&db, &[1792108800, 1792195200]).unwrap();
         let by_name: HashMap<_, _> = snapshot

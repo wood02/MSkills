@@ -1654,7 +1654,9 @@ pub(crate) fn effective_path_os() -> Option<std::ffi::OsString> {
     let login = LOGIN_PATH.get_or_init(login_shell_path);
     let inherited = std::env::var("PATH").unwrap_or_default();
     match login.as_deref() {
-        Some(p) if !p.is_empty() => Some(std::ffi::OsString::from(merge_path_segments(p, &inherited))),
+        Some(p) if !p.is_empty() => {
+            Some(std::ffi::OsString::from(merge_path_segments(p, &inherited)))
+        }
         _ => std::env::var_os("PATH"),
     }
 }
@@ -2300,7 +2302,7 @@ fn windows_path_lookup_command(
 
     // Use the system copy explicitly so a project-local `where.exe` cannot
     // hijack the passive lookup before the PATH-only pattern is evaluated.
-    let where_exe = PathBuf::from(
+    let where_exe = std::path::PathBuf::from(
         std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
     )
     .join("System32")

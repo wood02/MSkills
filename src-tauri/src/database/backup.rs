@@ -2904,10 +2904,11 @@ mod tests {
         target.import_sql_string(&sql)?;
 
         let conn = crate::database::lock_conn!(target.conn);
-        let name: String =
-            conn.query_row("SELECT name FROM mcp_servers WHERE id = 'special'", [], |row| {
-                row.get(0)
-            })?;
+        let name: String = conn.query_row(
+            "SELECT name FROM mcp_servers WHERE id = 'special'",
+            [],
+            |row| row.get(0),
+        )?;
         assert_eq!(name, "O'Brien,\n第二行 \"quoted\" 😀");
         let cfg: String = conn.query_row(
             "SELECT server_config FROM mcp_servers WHERE id = 'special'",
@@ -2960,7 +2961,10 @@ mod tests {
         }
 
         let sql = source.export_sql_string()?;
-        assert!(sql.contains("'proj-1'"), "full SQL export must include projects");
+        assert!(
+            sql.contains("'proj-1'"),
+            "full SQL export must include projects"
+        );
         let target = Database::memory()?;
         {
             let conn = crate::database::lock_conn!(target.conn);

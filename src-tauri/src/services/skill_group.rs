@@ -94,7 +94,10 @@ impl SkillGroupService {
     }
 }
 
-fn plan_toggles(current: &[(String, bool)], target_ids: &[String]) -> (Vec<(String, bool)>, Vec<String>) {
+fn plan_toggles(
+    current: &[(String, bool)],
+    target_ids: &[String],
+) -> (Vec<(String, bool)>, Vec<String>) {
     let existing: HashSet<&str> = current.iter().map(|(id, _)| id.as_str()).collect();
     let target: HashSet<&str> = target_ids.iter().map(|s| s.as_str()).collect();
 
@@ -132,8 +135,8 @@ pub(crate) fn apply_skill_slot_locked(
     group_id: Option<&str>,
 ) -> Result<(), AppError> {
     let app_str = app.as_str();
-    let skills = SkillService::get_all_installed(&state.db)
-        .map_err(|e| AppError::Config(e.to_string()))?;
+    let skills =
+        SkillService::get_all_installed(&state.db).map_err(|e| AppError::Config(e.to_string()))?;
     let current: Vec<(String, bool)> = skills
         .iter()
         .map(|s| (s.id.clone(), s.apps.is_enabled_for(app)))

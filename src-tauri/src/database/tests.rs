@@ -315,9 +315,11 @@ fn migration_from_v3_8_schema_v1_to_current_schema() {
 
     // mcp_servers 不应丢失
     let mcp_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM mcp_servers WHERE id = 'm1'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT COUNT(*) FROM mcp_servers WHERE id = 'm1'",
+            [],
+            |r| r.get(0),
+        )
         .expect("count mcp_servers");
     assert_eq!(mcp_count, 1);
 
@@ -367,7 +369,10 @@ fn migration_from_v3_8_schema_v1_to_current_schema() {
 fn schema_dry_run_does_not_write_to_disk() {
     // Create minimal valid config for migration
     let mut apps = HashMap::new();
-    apps.insert("claude".to_string(), json!({"providers": {}, "current": ""}));
+    apps.insert(
+        "claude".to_string(),
+        json!({"providers": {}, "current": ""}),
+    );
 
     let config = MultiAppConfig {
         version: 2,

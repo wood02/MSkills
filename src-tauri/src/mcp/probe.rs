@@ -284,10 +284,7 @@ fn detect_transport(spec: &Value) -> Result<McpTransportKind, AppError> {
 }
 
 /// 测试给定的 MCP Server 配置规范（无需先落库）。
-pub async fn probe_spec(
-    spec: &Value,
-    test_id: Option<&str>,
-) -> Result<McpTestResult, AppError> {
+pub async fn probe_spec(spec: &Value, test_id: Option<&str>) -> Result<McpTestResult, AppError> {
     probe_spec_with_timeouts(spec, test_id, STDIO_TIMEOUT_SECS, HTTP_TIMEOUT_SECS).await
 }
 
@@ -847,7 +844,10 @@ async fn probe_stdio(
             started,
             McpTestStatus::Timeout,
             None,
-            format!("连接超时（{}s）· 未在超时前完成 MCP 握手", timeout.as_secs()),
+            format!(
+                "连接超时（{}s）· 未在超时前完成 MCP 握手",
+                timeout.as_secs()
+            ),
             (!stderr_tail.trim().is_empty()).then_some(stderr_tail),
             Some("若首次通过 npx/uvx 拉取包，可能耗时较长；可检查网络或代理设置后重试。".into()),
             spec,
@@ -915,7 +915,10 @@ fn is_loopback_url(raw_url: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn build_probe_http_client(timeout: Duration, target_url: &str) -> Result<reqwest::Client, AppError> {
+fn build_probe_http_client(
+    timeout: Duration,
+    target_url: &str,
+) -> Result<reqwest::Client, AppError> {
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(10));
@@ -933,10 +936,7 @@ fn build_probe_http_client(timeout: Duration, target_url: &str) -> Result<reqwes
         .map_err(|e| AppError::McpValidation(format!("构建 HTTP 客户端失败: {e}")))
 }
 
-fn apply_custom_headers(
-    mut req: reqwest::RequestBuilder,
-    spec: &Value,
-) -> reqwest::RequestBuilder {
+fn apply_custom_headers(mut req: reqwest::RequestBuilder, spec: &Value) -> reqwest::RequestBuilder {
     if let Some(headers) = spec.get("headers").and_then(|v| v.as_object()) {
         for (k, v) in headers {
             if let Some(val) = v.as_str() {
@@ -990,7 +990,16 @@ async fn post_streamable_jsonrpc(
     session_id: Option<&str>,
     payload: &Value,
     expected_id: Option<u64>,
-) -> Result<(Option<String>, Option<Value>), (McpTestStatus, Option<u16>, String, Option<String>, Option<String>)> {
+) -> Result<
+    (Option<String>, Option<Value>),
+    (
+        McpTestStatus,
+        Option<u16>,
+        String,
+        Option<String>,
+        Option<String>,
+    ),
+> {
     let mut req = client
         .post(url)
         .header("Content-Type", "application/json")
@@ -1033,7 +1042,9 @@ async fn post_streamable_jsonrpc(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let has_www_auth = resp.headers().contains_key(reqwest::header::WWW_AUTHENTICATE);
+    let has_www_auth = resp
+        .headers()
+        .contains_key(reqwest::header::WWW_AUTHENTICATE);
 
     let body_text = resp.text().await.unwrap_or_default();
 
@@ -1052,7 +1063,10 @@ async fn post_streamable_jsonrpc(
             Some(status_code),
             "HTTP 405 Method Not Allowed".to_string(),
             Some(body_text),
-            Some("服务端拒绝 POST 请求，可能使用旧版 HTTP+SSE 协议，建议将类型切换为 sse。".to_string()),
+            Some(
+                "服务端拒绝 POST 请求，可能使用旧版 HTTP+SSE 协议，建议将类型切换为 sse。"
+                    .to_string(),
+            ),
         ));
     }
     if !status.is_success() {
@@ -1106,9 +1120,15 @@ async fn probe_http(
     let client = build_probe_http_client(timeout, &url)?;
 
     let session_fut = async {
-        let (sid, init_msg_opt) =
-            post_streamable_jsonrpc(&client, &url, spec, None, &build_initialize_request(1), Some(1))
-                .await?;
+        let (sid, init_msg_opt) = post_streamable_jsonrpc(
+            &client,
+            &url,
+            spec,
+            None,
+            &build_initialize_request(1),
+            Some(1),
+        )
+        .await?;
         let init_msg = init_msg_opt.ok_or_else(|| {
             (
                 McpTestStatus::ProtocolError,
@@ -1195,10 +1215,16 @@ async fn probe_http(
         }
 
         all_tools.truncate(MAX_TOOLS_COLLECTED);
-        Ok::<_, (McpTestStatus, Option<u16>, String, Option<String>, Option<String>)>((
-            server_info,
-            all_tools,
-        ))
+        Ok::<
+            _,
+            (
+                McpTestStatus,
+                Option<u16>,
+                String,
+                Option<String>,
+                Option<String>,
+            ),
+        >((server_info, all_tools))
     };
 
     tokio::select! {
@@ -1263,13 +1289,13 @@ async fn probe_sse(
     secrets: &[String],
 ) -> Result<McpTestResult, AppError> {
     let url = extract_http_url(spec)?;
-    let base_url = url::Url::parse(&url)
-        .map_err(|e| AppError::McpValidation(format!("URL 格式无效: {e}")))?;
+    let base_url =
+        url::Url::parse(&url).map_err(|e| AppError::McpValidation(format!("URL 格式无效: {e}")))?;
     let client = build_probe_http_client(timeout, &url)?;
 
     let session_fut = async {
-        let req = apply_custom_headers(client.get(&url), spec)
-            .header("Accept", "text/event-stream");
+        let req =
+            apply_custom_headers(client.get(&url), spec).header("Accept", "text/event-stream");
         let resp = req.send().await.map_err(|e| {
             (
                 if e.is_timeout() {
@@ -1285,7 +1311,9 @@ async fn probe_sse(
         })?;
 
         let status_code = resp.status().as_u16();
-        let has_www_auth = resp.headers().contains_key(reqwest::header::WWW_AUTHENTICATE);
+        let has_www_auth = resp
+            .headers()
+            .contains_key(reqwest::header::WWW_AUTHENTICATE);
         let content_type = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -1334,9 +1362,18 @@ async fn probe_sse(
 
         // 1. 等待 endpoint 事件
         let endpoint_str = loop {
-            let (event_name, data) = next_sse_event(&mut stream, &mut sse_buf)
-                .await
-                .map_err(|m| (McpTestStatus::ProtocolError, Some(status_code), m, None, None))?;
+            let (event_name, data) =
+                next_sse_event(&mut stream, &mut sse_buf)
+                    .await
+                    .map_err(|m| {
+                        (
+                            McpTestStatus::ProtocolError,
+                            Some(status_code),
+                            m,
+                            None,
+                            None,
+                        )
+                    })?;
             if event_name.as_deref() == Some("endpoint") && !data.trim().is_empty() {
                 break data.trim().to_string();
             }
@@ -1408,10 +1445,16 @@ async fn probe_sse(
         }
 
         all_tools.truncate(MAX_TOOLS_COLLECTED);
-        Ok::<_, (McpTestStatus, Option<u16>, String, Option<String>, Option<String>)>((
-            server_info,
-            all_tools,
-        ))
+        Ok::<
+            _,
+            (
+                McpTestStatus,
+                Option<u16>,
+                String,
+                Option<String>,
+                Option<String>,
+            ),
+        >((server_info, all_tools))
     };
 
     tokio::select! {
@@ -1473,7 +1516,16 @@ async fn post_sse_message(
     post_url: &str,
     spec: &Value,
     payload: &Value,
-) -> Result<(), (McpTestStatus, Option<u16>, String, Option<String>, Option<String>)> {
+) -> Result<
+    (),
+    (
+        McpTestStatus,
+        Option<u16>,
+        String,
+        Option<String>,
+        Option<String>,
+    ),
+> {
     let req = apply_custom_headers(client.post(post_url), spec)
         .header("Content-Type", "application/json")
         .json(payload);
@@ -1505,7 +1557,10 @@ async fn post_sse_message(
     Ok(())
 }
 
-async fn next_sse_event<S, B>(stream: &mut S, buf: &mut String) -> Result<(Option<String>, String), String>
+async fn next_sse_event<S, B>(
+    stream: &mut S,
+    buf: &mut String,
+) -> Result<(Option<String>, String), String>
 where
     S: futures::Stream<Item = Result<B, reqwest::Error>> + Unpin,
     B: AsRef<[u8]>,
@@ -1552,7 +1607,16 @@ async fn wait_sse_jsonrpc_id<S, B>(
     stream: &mut S,
     buf: &mut String,
     expected_id: u64,
-) -> Result<Value, (McpTestStatus, Option<u16>, String, Option<String>, Option<String>)>
+) -> Result<
+    Value,
+    (
+        McpTestStatus,
+        Option<u16>,
+        String,
+        Option<String>,
+        Option<String>,
+    ),
+>
 where
     S: futures::Stream<Item = Result<B, reqwest::Error>> + Unpin,
     B: AsRef<[u8]>,
@@ -1699,7 +1763,8 @@ for line in sys.stdin:
                         let resp = "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
                         let _ = socket.write_all(resp.as_bytes()).await;
                     } else if first_line.starts_with("DELETE ") {
-                        let resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+                        let resp =
+                            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
                         let _ = socket.write_all(resp.as_bytes()).await;
                     } else if req.contains("\"initialize\"") {
                         let body = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"mock-http","version":"1.2.3"}}}"#;

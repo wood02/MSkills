@@ -714,9 +714,10 @@ impl MultiAppConfig {
 
         // 确保 gemini 应用存在（兼容旧配置文件）
         if !config.apps.contains_key("gemini") {
-            config
-                .apps
-                .insert("gemini".to_string(), serde_json::json!({"providers": {}, "current": ""}));
+            config.apps.insert(
+                "gemini".to_string(),
+                serde_json::json!({"providers": {}, "current": ""}),
+            );
             updated = true;
         }
 
@@ -770,8 +771,10 @@ impl MultiAppConfig {
     #[allow(dead_code)]
     pub fn ensure_app(&mut self, app: &AppType) {
         if !self.apps.contains_key(app.as_str()) {
-            self.apps
-                .insert(app.as_str().to_string(), serde_json::json!({"providers": {}, "current": ""}));
+            self.apps.insert(
+                app.as_str().to_string(),
+                serde_json::json!({"providers": {}, "current": ""}),
+            );
         }
     }
 
