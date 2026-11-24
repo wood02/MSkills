@@ -51,7 +51,11 @@ export function isMcpHealthResultFresh(
   result: McpTestResult | undefined,
   now = Date.now(),
 ): boolean {
-  if (!result || typeof result.checkedAt !== "number" || result.checkedAt <= 0) {
+  if (
+    !result ||
+    typeof result.checkedAt !== "number" ||
+    result.checkedAt <= 0
+  ) {
     return false;
   }
   return now - result.checkedAt <= MCP_HEALTH_TTL_MS;
@@ -95,7 +99,8 @@ function saveHealthCacheToStorage() {
   try {
     const payload: Record<string, CachedMcpHealthEntry> = {};
     for (const [id, result] of Object.entries(healthSnapshot.results)) {
-      const fingerprint = cachedFingerprints[id] ?? latestServerFingerprints[id];
+      const fingerprint =
+        cachedFingerprints[id] ?? latestServerFingerprints[id];
       payload[id] = fingerprint ? { result, fingerprint } : { result };
     }
     window.localStorage.setItem(MCP_HEALTH_CACHE_KEY, JSON.stringify(payload));
@@ -324,7 +329,11 @@ export async function testAllMcpServers(
   const workerCount = Math.min(MAX_CONCURRENT_TESTS, queue.length);
 
   const workers = Array.from({ length: workerCount }, async () => {
-    while (queue.length > 0 && !batchAborted && batchRunToken === currentToken) {
+    while (
+      queue.length > 0 &&
+      !batchAborted &&
+      batchRunToken === currentToken
+    ) {
       const id = queue.shift();
       if (!id) break;
       const res = await testSingleMcpServer(id);

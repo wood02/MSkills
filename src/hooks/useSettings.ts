@@ -3,10 +3,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { settingsApi } from "@/lib/api";
-import {
-  useSettingsQuery,
-  useSaveSettingsMutation,
-} from "@/lib/query";
+import { useSettingsQuery, useSaveSettingsMutation } from "@/lib/query";
 import type { Settings } from "@/types";
 import { useSettingsForm, type SettingsFormState } from "./useSettingsForm";
 import {

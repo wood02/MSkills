@@ -553,8 +553,8 @@ type = "stdio"
     fireEvent.click(screen.getByText("mcp.health.testConnection"));
 
     await waitFor(() => expect(testSpecMock).toHaveBeenCalledTimes(1));
-    expect(screen.getByText("read_file")).toBeInTheDocument();
-    expect(screen.getByText("UTF-8").tagName).toBe("STRONG");
+    expect(await screen.findByText("read_file")).toBeInTheDocument();
+    expect((await screen.findByText("UTF-8")).tagName).toBe("STRONG");
     expect(screen.getByText("disk").tagName).toBe("CODE");
     expect(screen.getByText("list_dir")).toBeInTheDocument();
 

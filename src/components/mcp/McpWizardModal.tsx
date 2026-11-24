@@ -274,7 +274,9 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
           <DialogTitle className="text-base font-semibold">
             {t("mcp.wizard.title")}
           </DialogTitle>
-          <p className="text-xs text-muted-foreground">{t("mcp.wizard.hint")}</p>
+          <p className="text-xs text-muted-foreground">
+            {t("mcp.wizard.hint")}
+          </p>
         </DialogHeader>
 
         {/* 双栏内容区：左侧表单 / 右侧实时 JSON 预览 */}
@@ -288,41 +290,42 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
               <label className="mb-2 block text-xs font-medium text-muted-foreground">
                 {t("mcp.wizard.type")} <span className="text-red-500">*</span>
               </label>
-              <div
-                role="radiogroup"
-                className="grid grid-cols-3 gap-2"
-              >
-                {TRANSPORT_OPTIONS.map(({ value, labelKey, descKey, icon: Icon }) => {
-                  const selected = wizardType === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => setWizardType(value)}
-                      className={cn(
-                        "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors",
-                        selected
-                          ? "border-primary/50 bg-primary/10 text-foreground"
-                          : "border-border-default bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide">
-                        <Icon
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            selected ? "text-primary" : "text-muted-foreground",
-                          )}
-                        />
-                        {t(labelKey)}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {t(descKey)}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div role="radiogroup" className="grid grid-cols-3 gap-2">
+                {TRANSPORT_OPTIONS.map(
+                  ({ value, labelKey, descKey, icon: Icon }) => {
+                    const selected = wizardType === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setWizardType(value)}
+                        className={cn(
+                          "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors",
+                          selected
+                            ? "border-primary/50 bg-primary/10 text-foreground"
+                            : "border-border-default bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide">
+                          <Icon
+                            className={cn(
+                              "h-3.5 w-3.5",
+                              selected
+                                ? "text-primary"
+                                : "text-muted-foreground",
+                            )}
+                          />
+                          {t(labelKey)}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {t(descKey)}
+                        </span>
+                      </button>
+                    );
+                  },
+                )}
               </div>
             </div>
 
@@ -482,11 +485,7 @@ const McpWizardModal: React.FC<McpWizardModalProps> = ({
             <Button variant="ghost" onClick={handleClose}>
               {t("common.cancel")}
             </Button>
-            <Button
-              variant="mcp"
-              onClick={handleApply}
-              className="gap-1.5"
-            >
+            <Button variant="mcp" onClick={handleApply} className="gap-1.5">
               <Save className="h-3.5 w-3.5" />
               {t("mcp.wizard.apply")}
             </Button>

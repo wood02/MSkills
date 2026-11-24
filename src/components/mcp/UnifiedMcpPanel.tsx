@@ -101,7 +101,9 @@ function getMcpEndpointSummary(server: McpServer): string {
   }
   if (typeof spec.command === "string" && spec.command.trim()) {
     const args = Array.isArray(spec.args)
-      ? spec.args.filter((a): a is string => typeof a === "string" && a.length > 0)
+      ? spec.args.filter(
+          (a): a is string => typeof a === "string" && a.length > 0,
+        )
       : [];
     return [spec.command.trim(), ...args].join(" ");
   }
@@ -142,7 +144,10 @@ const UnifiedMcpPanel = React.forwardRef<
     const [transportFilter, setTransportFilter] = useViewState<
       "all" | "stdio" | "http" | "sse"
     >("mcp.transportFilter", "all");
-    const [tagFilter, setTagFilter] = useViewState<string>("mcp.tagFilter", "all");
+    const [tagFilter, setTagFilter] = useViewState<string>(
+      "mcp.tagFilter",
+      "all",
+    );
     const [statusFilter, setStatusFilter] = useState<"all" | "ok" | "failed">(
       "all",
     );
@@ -234,7 +239,11 @@ const UnifiedMcpPanel = React.forwardRef<
 
     const autoTestedOnEnterRef = React.useRef(false);
     React.useEffect(() => {
-      if (autoTestedOnEnterRef.current || isLoading || serverEntries.length === 0) {
+      if (
+        autoTestedOnEnterRef.current ||
+        isLoading ||
+        serverEntries.length === 0
+      ) {
         return;
       }
       autoTestedOnEnterRef.current = true;
@@ -243,8 +252,7 @@ const UnifiedMcpPanel = React.forwardRef<
         .filter(([, server]) => isMcpRemoteTransport(server))
         .map(([id]) => id)
         .filter(
-          (id) =>
-            !testingIds[id] && !isMcpHealthResultFresh(healthResults[id]),
+          (id) => !testingIds[id] && !isMcpHealthResultFresh(healthResults[id]),
         );
       if (staleRemoteIds.length > 0 && !batchState.running) {
         void testAllServers(staleRemoteIds);
@@ -310,10 +318,7 @@ const UnifiedMcpPanel = React.forwardRef<
     }, [serverEntries]);
 
     React.useEffect(() => {
-      if (
-        transportFilter !== "all" &&
-        transportCounts[transportFilter] === 0
-      ) {
+      if (transportFilter !== "all" && transportCounts[transportFilter] === 0) {
         setTransportFilter("all");
       }
     }, [transportFilter, transportCounts, setTransportFilter]);
@@ -582,10 +587,9 @@ const UnifiedMcpPanel = React.forwardRef<
                     <strong className="font-semibold text-foreground">
                       {healthCounts.ok}
                     </strong>{" "}
-                    {t("mcp.health.summaryOk", { count: healthCounts.ok }).replace(
-                      `${healthCounts.ok} `,
-                      "",
-                    )}
+                    {t("mcp.health.summaryOk", {
+                      count: healthCounts.ok,
+                    }).replace(`${healthCounts.ok} `, "")}
                   </button>
                   <button
                     type="button"
@@ -1024,9 +1028,7 @@ const UnifiedMcpListItem: React.FC<UnifiedMcpListItemProps> = ({
         </div>
       </div>
 
-      {isExpanded && healthResult && (
-        <McpHealthDrawer result={healthResult} />
-      )}
+      {isExpanded && healthResult && <McpHealthDrawer result={healthResult} />}
     </div>
   );
 };

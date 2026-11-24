@@ -936,7 +936,9 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
             <div className="flex flex-1 min-h-[220px] flex-col px-6 py-4 gap-2">
               <div className="flex items-center justify-between gap-2 flex-shrink-0">
                 <label className="text-xs font-semibold text-foreground">
-                  {useToml ? t("mcp.form.tomlConfig") : t("mcp.form.jsonConfig")}
+                  {useToml
+                    ? t("mcp.form.tomlConfig")
+                    : t("mcp.form.jsonConfig")}
                 </label>
                 <div className="flex items-center gap-1">
                   {!useToml && (
