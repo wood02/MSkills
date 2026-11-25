@@ -1,9 +1,11 @@
-import { useMemo } from "react";
-import { FolderSearch, Undo2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { FolderSearch, RefreshCw, Undo2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { ToggleRow } from "@/components/ui/toggle-row";
+import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
-import type { AppId } from "@/lib/api";
+import { settingsApi, type AppId } from "@/lib/api";
 import type { ResolvedDirectories } from "@/hooks/useSettings";
 
 type DirectoryAppId = Exclude<AppId, "claude-desktop" | "mcode">;
@@ -18,6 +20,10 @@ interface DirectorySettingsProps {
   codexDir?: string;
   geminiDir?: string;
   antigravityDir?: string;
+  syncAntigravityMcpToT3?: boolean;
+  onSyncAntigravityMcpToT3Change?: (
+    checked: boolean,
+  ) => void | Promise<unknown>;
   grokDir?: string;
   opencodeDir?: string;
   openclawDir?: string;
@@ -39,6 +45,8 @@ export function DirectorySettings({
   codexDir,
   geminiDir,
   antigravityDir,
+  syncAntigravityMcpToT3 = true,
+  onSyncAntigravityMcpToT3Change,
   grokDir,
   opencodeDir,
   openclawDir,
@@ -50,6 +58,37 @@ export function DirectorySettings({
   onResetDirectory,
 }: DirectorySettingsProps) {
   const { t } = useTranslation();
+  const [isSyncingT3, setIsSyncingT3] = useState(false);
+
+  const handleSyncAntigravityToT3Now = async () => {
+    setIsSyncingT3(true);
+    try {
+      const count = await settingsApi.syncAntigravityMcpToT3();
+      if (count > 0) {
+        toast.success(
+          t("settings.syncAntigravityMcpToT3Success", {
+            count,
+            defaultValue: `已同步到 ${count} 个 T3 Code Antigravity 实例`,
+          }),
+        );
+      } else {
+        toast.info(
+          t("settings.syncAntigravityMcpToT3NoTargets", {
+            defaultValue: "未检测到 T3 Code Antigravity 实例目录",
+          }),
+        );
+      }
+    } catch (error) {
+      toast.error(
+        t("settings.syncAntigravityMcpToT3Failed", {
+          error: String(error),
+          defaultValue: `同步失败：${String(error)}`,
+        }),
+      );
+    } finally {
+      setIsSyncingT3(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -148,6 +187,41 @@ export function DirectorySettings({
           onBrowse={() => onBrowseDirectory("antigravity")}
           onReset={() => onResetDirectory("antigravity")}
         />
+
+        {onSyncAntigravityMcpToT3Change ? (
+          <div className="space-y-2">
+            <ToggleRow
+              icon={<RefreshCw className="h-4 w-4 text-primary" />}
+              title={t("settings.syncAntigravityMcpToT3", {
+                defaultValue: "同步 Antigravity MCP 到 T3 Code",
+              })}
+              description={t("settings.syncAntigravityMcpToT3Description", {
+                defaultValue:
+                  "开启后，Antigravity 的 mcp_config.json 变更会同步写入 ~/.t3/userdata/providers/antigravity/*/config/mcp_config.json（新开会话生效）。",
+              })}
+              checked={syncAntigravityMcpToT3}
+              onCheckedChange={(checked) =>
+                void onSyncAntigravityMcpToT3Change(checked)
+              }
+            />
+            {syncAntigravityMcpToT3 ? (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSyncAntigravityToT3Now}
+                  disabled={isSyncingT3}
+                >
+                  <RefreshCw
+                    className={`mr-1.5 h-3.5 w-3.5 ${isSyncingT3 ? "animate-spin" : ""}`}
+                  />
+                  {t("settings.syncNow", { defaultValue: "立即同步" })}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <DirectoryInput
           label={t("settings.grokConfigDir")}

@@ -139,6 +139,8 @@ export interface Settings {
   geminiConfigDir?: string;
   // 覆盖 Antigravity 配置目录（可选）
   antigravityConfigDir?: string;
+  // 是否将 Antigravity MCP 配置同步到 T3 Code 隔离实例
+  syncAntigravityMcpToT3?: boolean;
   // 覆盖 Grok Build 配置目录（可选）
   grokConfigDir?: string;
   // 覆盖 OpenCode 配置目录（可选）

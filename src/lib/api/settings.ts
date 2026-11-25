@@ -40,6 +40,10 @@ export const settingsApi = {
     return await invoke("save_settings", { settings });
   },
 
+  async syncAntigravityMcpToT3(): Promise<number> {
+    return await invoke("sync_antigravity_mcp_to_t3");
+  },
+
   async updateTrayMenu(): Promise<boolean> {
     return await invoke("update_tray_menu");
   },

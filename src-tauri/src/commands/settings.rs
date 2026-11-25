@@ -67,6 +67,8 @@ pub async fn save_settings(
     let merged = merge_settings_for_save(settings, &existing);
     let dsh_profile_changed = crate::dsh_config::profile_name(merged.dsh_profile.as_deref())
         != crate::dsh_config::profile_name(existing.dsh_profile.as_deref());
+    let antigravity_t3_sync_enabled =
+        !existing.sync_antigravity_mcp_to_t3 && merged.sync_antigravity_mcp_to_t3;
     crate::settings::update_settings(merged).map_err(|e| e.to_string())?;
 
     // 新 profile 的 patch 尚无 MSkills 管理的 MCP，切换后立即投影；失败则回滚 profile。
@@ -83,7 +85,23 @@ pub async fn save_settings(
         }
     }
 
+    if antigravity_t3_sync_enabled {
+        if let Err(err) = crate::mcp::antigravity::sync_existing_to_t3() {
+            log::warn!("开启 Antigravity MCP 同步到 T3 Code 后立即同步失败，回滚设置: {err}");
+            if let Err(rollback_err) = crate::settings::update_settings(existing.clone()) {
+                log::error!("回滚 Antigravity T3 同步设置失败: {rollback_err}");
+            }
+            return Err(format!("同步 Antigravity MCP 到 T3 Code 失败: {err}"));
+        }
+    }
+
     Ok(true)
+}
+
+/// 立即将 Antigravity MCP 配置同步到 T3 Code 隔离实例
+#[tauri::command]
+pub async fn sync_antigravity_mcp_to_t3() -> Result<usize, String> {
+    crate::mcp::antigravity::sync_existing_to_t3().map_err(|e| e.to_string())
 }
 
 /// 重启应用程序（当 app_config_dir 变更后使用）
