@@ -1031,6 +1031,7 @@ pub fn run() {
             commands::open_app_config_folder,
             commands::get_settings,
             commands::save_settings,
+            commands::sync_antigravity_mcp_to_t3,
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,

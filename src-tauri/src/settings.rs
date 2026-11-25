@@ -438,6 +438,10 @@ pub struct AppSettings {
     /// a failed migration retries at startup; cleared when the toggle turns off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unify_codex_migrate_existing: Option<bool>,
+    /// Mirror Antigravity MCP servers (`mcp_config.json`) to T3 Code's isolated
+    /// Antigravity provider instances (`~/.t3/userdata/providers/antigravity/*/config/`).
+    #[serde(default = "default_sync_antigravity_mcp_to_t3")]
+    pub sync_antigravity_mcp_to_t3: bool,
     /// User has confirmed the failover toggle first-run notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failover_confirmed: Option<bool>,
@@ -564,6 +568,10 @@ fn default_session_auto_sync_enabled() -> bool {
     true
 }
 
+fn default_sync_antigravity_mcp_to_t3() -> bool {
+    true
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -586,6 +594,7 @@ impl Default for AppSettings {
             preserve_codex_official_auth_on_switch: false,
             unify_codex_session_history: false,
             unify_codex_migrate_existing: None,
+            sync_antigravity_mcp_to_t3: true,
             failover_confirmed: None,
             first_run_notice_confirmed: None,
             common_config_confirmed: None,
@@ -920,6 +929,10 @@ pub fn get_antigravity_override_dir() -> Option<PathBuf> {
         .antigravity_config_dir
         .as_ref()
         .map(|p| resolve_override_path(p))
+}
+
+pub fn should_sync_antigravity_mcp_to_t3() -> bool {
+    get_settings().sync_antigravity_mcp_to_t3
 }
 
 pub fn get_grok_override_dir() -> Option<PathBuf> {

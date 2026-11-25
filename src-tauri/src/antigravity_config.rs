@@ -67,7 +67,7 @@ pub fn all_brain_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn t3_brain_dirs(home: &std::path::Path) -> Vec<PathBuf> {
+fn t3_provider_dirs(home: &std::path::Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let t3_providers = home
         .join(".t3")
@@ -76,18 +76,46 @@ fn t3_brain_dirs(home: &std::path::Path) -> Vec<PathBuf> {
         .join("antigravity");
     if let Ok(entries) = std::fs::read_dir(&t3_providers) {
         for entry in entries.flatten() {
-            let brain = entry.path().join("antigravity-acp").join("brain");
-            if brain.is_dir() && !dirs.contains(&brain) {
-                dirs.push(brain);
+            let path = entry.path();
+            if path.is_dir() && !dirs.contains(&path) {
+                dirs.push(path);
             }
+        }
+    }
+    dirs.sort();
+    dirs
+}
+
+fn t3_brain_dirs(home: &std::path::Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for provider_dir in t3_provider_dirs(home) {
+        let brain = provider_dir.join("antigravity-acp").join("brain");
+        if brain.is_dir() && !dirs.contains(&brain) {
+            dirs.push(brain);
         }
     }
     dirs
 }
 
+/// All T3 Code isolated Antigravity `mcp_config.json` paths (`~/.t3/userdata/providers/antigravity/*/config/mcp_config.json`).
+pub fn t3_mcp_config_paths() -> Vec<PathBuf> {
+    t3_mcp_config_paths_in(&crate::config::get_home_dir())
+}
+
+fn t3_mcp_config_paths_in(home: &std::path::Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for provider_dir in t3_provider_dirs(home) {
+        let config_dir = provider_dir.join("config");
+        if config_dir.is_dir() {
+            paths.push(config_dir.join("mcp_config.json"));
+        }
+    }
+    paths
+}
+
 #[cfg(test)]
 mod tests {
-    use super::t3_brain_dirs;
+    use super::{t3_brain_dirs, t3_mcp_config_paths_in};
     use tempfile::TempDir;
 
     #[test]
@@ -106,5 +134,22 @@ mod tests {
 
         let dirs = t3_brain_dirs(temp.path());
         assert!(dirs.contains(&t3_brain));
+    }
+
+    #[test]
+    fn t3_mcp_config_paths_includes_existing_t3_config_dirs() {
+        let temp = TempDir::new().unwrap();
+        let t3_config = temp
+            .path()
+            .join(".t3")
+            .join("userdata")
+            .join("providers")
+            .join("antigravity")
+            .join("hash-123")
+            .join("config");
+        std::fs::create_dir_all(&t3_config).unwrap();
+
+        let paths = t3_mcp_config_paths_in(temp.path());
+        assert_eq!(paths, vec![t3_config.join("mcp_config.json")]);
     }
 }

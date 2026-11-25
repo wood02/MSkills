@@ -328,6 +328,14 @@ export function SettingsPage({
                             codexDir={settings.codexConfigDir}
                             geminiDir={settings.geminiConfigDir}
                             antigravityDir={settings.antigravityConfigDir}
+                            syncAntigravityMcpToT3={
+                              settings.syncAntigravityMcpToT3 ?? true
+                            }
+                            onSyncAntigravityMcpToT3Change={(checked) =>
+                              handleAutoSave({
+                                syncAntigravityMcpToT3: checked,
+                              })
+                            }
                             grokDir={settings.grokConfigDir}
                             opencodeDir={settings.opencodeConfigDir}
                             openclawDir={settings.openclawConfigDir}
