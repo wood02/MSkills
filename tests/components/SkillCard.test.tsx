@@ -16,14 +16,7 @@ const skill = {
 };
 
 const renderCard = () =>
-  render(
-    <SkillCard
-      skill={skill}
-      onInstall={vi.fn()}
-      onUninstall={vi.fn()}
-      viewOnly
-    />,
-  );
+  render(<SkillCard skill={skill} onInstall={vi.fn()} viewOnly />);
 
 afterEach(() => {
   vi.restoreAllMocks();

@@ -666,10 +666,10 @@ describe("UnifiedSkillsPanel", () => {
       screen.getByRole("textbox", { name: "skills.installedSearchAriaLabel" }),
     );
     await user.click(
-      screen.getByRole("combobox", { name: "skills.filter.repo" }),
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
     );
     await user.click(
-      screen.getByRole("option", { name: "skills.usage.pluginSkills（3）" }),
+      screen.getByRole("option", { name: /skills\.usage\.pluginSkills.*3/ }),
     );
     expect(screen.queryByText("alpha-skill")).not.toBeInTheDocument();
     expect(
@@ -698,8 +698,8 @@ describe("UnifiedSkillsPanel", () => {
       screen.queryByText("skills.usage.unusedToday"),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("combobox", { name: "skills.filter.repo" }),
-    ).toHaveTextContent("skills.usage.allSources");
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
+    ).toHaveTextContent("skills.filter.trigger");
   });
 
   it("opens the selected Skill document and blocks management until it closes", async () => {
@@ -1155,8 +1155,8 @@ describe("UnifiedSkillsPanel", () => {
       "Visible Skill",
     );
     expect(
-      screen.getByRole("combobox", { name: "skills.filter.repo" }),
-    ).toHaveTextContent("skills.usage.allSources");
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
+    ).toHaveTextContent("skills.filter.trigger");
     await user.click(appCountControl("Claude"));
     expect(bulkToggleSkillAppMock).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "common.confirm" }));
@@ -1196,30 +1196,39 @@ describe("UnifiedSkillsPanel", () => {
 
     const user = userEvent.setup();
     await user.click(
-      screen.getByRole("combobox", { name: "skills.filter.repo" }),
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
     );
-    // 全部、本地在前，仓库按 a-z 排序且不区分大小写
+    // 全部、本地在前，仓库按 a-z 排序且不区分大小写，右侧显示实时计数
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
     ).toEqual([
-      "skills.usage.allSources",
-      "skills.local（1）",
-      "other/pack（1）",
-      "owner/repo（1）",
-      "Zed/pack（1）",
+      "skills.filter.all4",
+      "skills.local1",
+      "other/pack1",
+      "owner/repo1",
+      "Zed/pack1",
     ]);
-    await user.click(screen.getByRole("option", { name: "skills.local（1）" }));
+    await user.click(screen.getByRole("option", { name: /skills\.local/ }));
 
     expect(screen.getByText("Local Skill")).toBeInTheDocument();
     expect(screen.queryByText("Repo A Skill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("1");
 
-    await user.click(
-      screen.getByRole("combobox", { name: "skills.filter.repo" }),
-    );
-    await user.click(screen.getByRole("option", { name: "other/pack（1）" }));
+    // Multi-select other/pack alongside local -> shows both Local Skill and Repo B Skill
+    await user.click(screen.getByRole("option", { name: /other\/pack/ }));
 
+    expect(screen.getByText("Local Skill")).toBeInTheDocument();
+    expect(screen.getByText("Repo B Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Repo A Skill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("2");
+
+    // Toggle local off -> leaves only other/pack (Repo B Skill)
+    await user.click(screen.getByRole("option", { name: /skills\.local/ }));
     expect(screen.getByText("Repo B Skill")).toBeInTheDocument();
     expect(screen.queryByText("Local Skill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("1");
+    // Close popover before clicking top bar bulk control
+    await user.keyboard("{Escape}");
     await user.click(appCountControl("Claude"));
     expect(bulkToggleSkillAppMock).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "common.confirm" }));
@@ -1888,5 +1897,409 @@ describe("UnifiedSkillsPanel", () => {
       name: /skills\.usage\.calendarWeek/,
     });
     expect(calBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("filters installed skills by idle, unused, and enabled app, and sorts by lastUsed and installedAt", async () => {
+    installedSkillsMock = [
+      makeInstalledSkill({
+        id: "s-active",
+        name: "Active Skill",
+        directory: "active-skill",
+        installedAt: 100,
+        apps: { claude: true },
+      }),
+      makeInstalledSkill({
+        id: "s-idle",
+        name: "Idle Skill",
+        directory: "idle-skill",
+        installedAt: 300,
+        apps: {},
+      }),
+      makeInstalledSkill({
+        id: "s-codex",
+        name: "Codex Skill",
+        directory: "codex-skill",
+        installedAt: 200,
+        apps: { codex: true },
+      }),
+    ];
+    usageDataMock.day.records = [
+      { ...usageRecord("active-skill", 1), lastUsed: 1792119000 },
+      { ...usageRecord("codex-skill", 5), lastUsed: 1792112000 },
+    ];
+
+    renderPanel();
+    const user = userEvent.setup();
+
+    // Sort by lastUsed: Active Skill (1792119000) before Codex Skill (1792112000)
+    await user.click(
+      screen.getByRole("combobox", { name: "skills.usage.sort" }),
+    );
+    await user.click(
+      screen.getByRole("option", { name: "skills.usage.sortLastUsed" }),
+    );
+    const orderedByLastUsed = screen
+      .getAllByText(/^(Active Skill|Codex Skill|Idle Skill)$/)
+      .map((el) => el.textContent);
+    expect(orderedByLastUsed).toEqual([
+      "Active Skill",
+      "Codex Skill",
+      "Idle Skill",
+    ]);
+
+    // Sort by installedAt: Idle (300), Codex (200), Active (100)
+    await user.click(
+      screen.getByRole("combobox", { name: "skills.usage.sort" }),
+    );
+    await user.click(
+      screen.getByRole("option", { name: "skills.usage.sortInstalledAt" }),
+    );
+    const orderedByInstalled = screen
+      .getAllByText(/^(Active Skill|Codex Skill|Idle Skill)$/)
+      .map((el) => el.textContent);
+    expect(orderedByInstalled).toEqual([
+      "Idle Skill",
+      "Codex Skill",
+      "Active Skill",
+    ]);
+
+    // Sort by name Z->A: Idle, Codex, Active
+    await user.click(
+      screen.getByRole("combobox", { name: "skills.usage.sort" }),
+    );
+    await user.click(
+      screen.getByRole("option", { name: "skills.usage.sortNameDesc" }),
+    );
+    expect(
+      screen
+        .getAllByText(/^(Active Skill|Codex Skill|Idle Skill)$/)
+        .map((el) => el.textContent),
+    ).toEqual(["Idle Skill", "Codex Skill", "Active Skill"]);
+
+    // Open unified filter popover
+    await user.click(
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
+    );
+    const filterDialog = screen.getByRole("dialog");
+
+    // Enable axis: idle (disabled everywhere)
+    await user.click(
+      within(filterDialog).getByRole("button", { name: /skills\.filter\.idle/ }),
+    );
+    expect(screen.getByText("Idle Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Active Skill")).not.toBeInTheDocument();
+    expect(screen.queryByText("Codex Skill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("1");
+
+    // Enable axis: partialEnabled (enabled in some visible apps, not all)
+    await user.click(
+      within(filterDialog).getByRole("button", {
+        name: /skills\.filter\.partialEnabled/,
+      }),
+    );
+    expect(screen.getByText("Active Skill")).toBeInTheDocument();
+    expect(screen.getByText("Codex Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Idle Skill")).not.toBeInTheDocument();
+
+    // Reset enable axis to unlimited
+    const enableGroup = within(filterDialog).getByRole("group", {
+      name: "skills.filter.enableSection",
+    });
+    await user.click(
+      within(enableGroup).getByRole("button", {
+        name: "skills.filter.unlimited",
+      }),
+    );
+
+    // Call axis: called today -> shows Active Skill & Codex Skill (both have calls), hides Idle Skill
+    await user.click(
+      within(filterDialog).getByRole("button", {
+        name: /skills\.filter\.called/,
+      }),
+    );
+    expect(screen.getByText("Active Skill")).toBeInTheDocument();
+    expect(screen.getByText("Codex Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Idle Skill")).not.toBeInTheDocument();
+
+    // Call axis: uncalled today -> shows only Idle Skill
+    await user.click(
+      within(filterDialog).getByRole("button", {
+        name: /skills\.filter\.uncalled/,
+      }),
+    );
+    expect(screen.getByText("Idle Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Active Skill")).not.toBeInTheDocument();
+
+    // Combine uncalled + enabled in Claude -> yields 0 results
+    await user.click(
+      within(filterDialog).getByRole("button", { name: /Claude/ }),
+    );
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("2");
+    expect(
+      screen.getByText("skills.noInstalledSearchResults"),
+    ).toBeInTheDocument();
+
+    // Reset call axis to unlimited so only Claude app filter remains
+    const callGroup = within(filterDialog).getByRole("group", {
+      name: "skills.filter.callSectionToday",
+    });
+    await user.click(
+      within(callGroup).getByRole("button", {
+        name: "skills.filter.unlimited",
+      }),
+    );
+    expect(screen.getByText("Active Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Codex Skill")).not.toBeInTheDocument();
+    expect(screen.queryByText("Idle Skill")).not.toBeInTheDocument();
+
+    // Multi-select Codex alongside Claude -> shows both Active Skill and Codex Skill (OR default)
+    await user.click(
+      within(filterDialog).getByRole("button", { name: /Codex/ }),
+    );
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("2");
+    expect(screen.getByText("Active Skill")).toBeInTheDocument();
+    expect(screen.getByText("Codex Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Idle Skill")).not.toBeInTheDocument();
+
+    // Switch app multi-select logic to AND via the toggle pill inside popover -> Active Skill is Claude-only, Codex Skill is Codex-only, so intersection is 0
+    const logicToggle = within(filterDialog).getByRole("button", {
+      name: "skills.filter.appLogicAriaLabel",
+    });
+    expect(logicToggle).toHaveTextContent("OR");
+    await user.click(logicToggle);
+    expect(logicToggle).toHaveTextContent("AND");
+    expect(
+      screen.getByText("skills.noInstalledSearchResults"),
+    ).toBeInTheDocument();
+
+    // Close popover, verify grouped cluster pill without "OR · 任一" prefix, click "且" connector to flip back to OR
+    await user.keyboard("{Escape}");
+    const cluster = screen.getByTestId("skills-app-cluster");
+    expect(cluster).toHaveTextContent("skills.filter.appLogicAnd");
+    await user.click(
+      within(cluster).getByRole("button", { name: "skills.filter.switchToOr" }),
+    );
+    expect(screen.getByText("Active Skill")).toBeInTheDocument();
+    expect(screen.getByText("Codex Skill")).toBeInTheDocument();
+    expect(cluster).toHaveTextContent("skills.filter.appLogicOr");
+
+    // Remove only Claude chip by clicking its icon inside the flat cluster -> Codex remains as a single chip
+    const claudeChip = screen.getByTestId("skills-app-chip-claude");
+    expect(claudeChip).toHaveTextContent("");
+    await user.click(claudeChip);
+    expect(screen.queryByText("Active Skill")).not.toBeInTheDocument();
+    expect(screen.getByText("Codex Skill")).toBeInTheDocument();
+    expect(screen.queryByTestId("skills-app-cluster")).not.toBeInTheDocument();
+
+    // Add Claude back so cluster re-appears alongside another filter (local source), then clear ONLY the app group in one click
+    await user.click(
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
+    );
+    const dialog2 = screen.getByRole("dialog");
+    await user.click(within(dialog2).getByRole("button", { name: /Claude/ }));
+    await user.click(
+      within(dialog2).getByRole("button", { name: /skills\.filter\.called/ }),
+    );
+    await user.keyboard("{Escape}");
+    const clusterAgain = screen.getByTestId("skills-app-cluster");
+    await user.click(
+      within(clusterAgain).getByRole("button", {
+        name: "skills.filter.clearAppGroup",
+      }),
+    );
+    expect(screen.queryByTestId("skills-app-cluster")).not.toBeInTheDocument();
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("1");
+    expect(
+      screen.getByTestId("skills-active-filter-strip"),
+    ).toHaveTextContent("skills.filter.usedToday");
+
+    // Clear all from active filter strip
+    await user.click(
+      within(screen.getByTestId("skills-active-filter-strip")).getByRole(
+        "button",
+        { name: "skills.filter.clearAll" },
+      ),
+    );
+    expect(screen.getByText("Active Skill")).toBeInTheDocument();
+    expect(screen.getByText("Idle Skill")).toBeInTheDocument();
+    expect(screen.getByText("Codex Skill")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("skills-active-filter-strip"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("groups app pills above enable range and keeps allEnabled/idle mutually exclusive with app filters while allowing zero-count clicks", async () => {
+    installedSkillsMock = [
+      makeInstalledSkill({
+        id: "s-all",
+        name: "Everywhere Skill",
+        directory: "everywhere-skill",
+        apps: { claude: true, codex: true },
+      }),
+      makeInstalledSkill({
+        id: "s-claude",
+        name: "Claude Only Skill",
+        directory: "claude-only-skill",
+        apps: { claude: true, codex: false },
+      }),
+      makeInstalledSkill({
+        id: "s-idle",
+        name: "Disabled Skill",
+        directory: "disabled-skill",
+        apps: { claude: false, codex: false },
+      }),
+    ];
+
+    render(
+      <UnifiedSkillsPanel
+        onOpenDiscovery={() => {}}
+        currentApp="claude"
+        visibleApps={{
+          claude: true,
+          "claude-desktop": false,
+          codex: true,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          antigravity: false,
+          grokbuild: false,
+          hermes: false,
+          dsh: false,
+          mcode: false,
+          pi: false,
+        }}
+      />,
+    );
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" }),
+    );
+    const filterDialog = screen.getByRole("dialog");
+
+    // Layout 3: app multi-select row sits directly before the enable status segmented group
+    const appRow = within(filterDialog).getByTestId("skills-filter-app-row");
+    const enableGroup = within(filterDialog).getByRole("group", {
+      name: "skills.filter.enableSection",
+    });
+    expect(
+      Boolean(
+        appRow.compareDocumentPosition(enableGroup) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Select Claude (2 skills: Everywhere + Claude Only), then combine with partialEnabled (1 skill: Claude Only)
+    const claudeBtn = within(appRow).getByRole("button", { name: /Claude/ });
+    const allEnabledBtn = within(enableGroup).getByRole("button", {
+      name: /skills\.filter\.allEnabled/,
+    });
+    const partialBtn = within(enableGroup).getByRole("button", {
+      name: /skills\.filter\.partialEnabled/,
+    });
+    const idleBtn = within(enableGroup).getByRole("button", {
+      name: /skills\.filter\.idle/,
+    });
+
+    await user.click(claudeBtn);
+    await user.click(partialBtn);
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("2");
+    expect(screen.getByText("Claude Only Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Everywhere Skill")).not.toBeInTheDocument();
+    expect(screen.queryByText("Disabled Skill")).not.toBeInTheDocument();
+
+    // Selecting allEnabled clears appFilters (symmetric with idle) and shows only Everywhere Skill
+    await user.click(allEnabledBtn);
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("1");
+    expect(claudeBtn).toHaveAttribute("aria-pressed", "false");
+    expect(claudeBtn).not.toBeDisabled();
+    // Preview count for Claude reflects switching back to "all" (2 skills)
+    expect(claudeBtn).toHaveTextContent("2");
+    expect(screen.getByText("Everywhere Skill")).toBeInTheDocument();
+    expect(screen.queryByText("Claude Only Skill")).not.toBeInTheDocument();
+
+    // Clicking Claude while in allEnabled switches enableFilter back to unlimited and selects Claude
+    await user.click(claudeBtn);
+    expect(allEnabledBtn).toHaveAttribute("aria-pressed", "false");
+    expect(claudeBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("skills-filter-badge")).toHaveTextContent("1");
+    expect(screen.getByText("Everywhere Skill")).toBeInTheDocument();
+    expect(screen.getByText("Claude Only Skill")).toBeInTheDocument();
+
+    // Selecting idle also clears appFilters and keeps app pills clickable
+    await user.click(idleBtn);
+    expect(claudeBtn).toHaveAttribute("aria-pressed", "false");
+    expect(claudeBtn).not.toBeDisabled();
+    expect(screen.getByText("Disabled Skill")).toBeInTheDocument();
+
+    // Zero-count option (e.g. Codex under partialEnabled when only Claude-only is partial) remains clickable (Strategy A)
+    await user.click(partialBtn);
+    const codexBtn = within(appRow).getByRole("button", { name: /Codex/ });
+    expect(codexBtn).toHaveTextContent("0");
+    expect(codexBtn).not.toBeDisabled();
+    await user.click(codexBtn);
+    expect(codexBtn).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText("skills.noInstalledSearchResults"),
+    ).toBeInTheDocument();
+  });
+
+  it("initializes antigravity state in ImportSkillsDialog and supports select/deselect all", async () => {
+    const unmanagedTwo = [
+      {
+        directory: "ag-skill",
+        name: "AG Skill",
+        description: "Found in Antigravity",
+        foundIn: ["antigravity"],
+        path: "/tmp/ag-skill",
+      },
+      {
+        directory: "cl-skill",
+        name: "CL Skill",
+        description: "Found in Claude",
+        foundIn: ["claude"],
+        path: "/tmp/cl-skill",
+      },
+    ];
+    scanUnmanagedMock.mockResolvedValue({ data: unmanagedTwo });
+    importSkillsMock.mockResolvedValue([]);
+
+    // Override hook return by rendering directly through ImportSkillsDialog check via openImport
+    const { ImportSkillsDialog } = await import(
+      "@/components/skills/ImportSkillsDialog"
+    );
+    const onImport = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <ImportSkillsDialog
+        skills={unmanagedTwo}
+        appIds={["claude", "antigravity"]}
+        isImporting={false}
+        onImport={onImport}
+        onClose={onClose}
+      />,
+    );
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "skills.deselectAll" }));
+    expect(
+      screen.getByRole("button", { name: "skills.importSelected" }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "skills.selectAll" }));
+    await user.click(
+      screen.getByRole("button", { name: "skills.importSelected" }),
+    );
+
+    expect(onImport).toHaveBeenCalledWith([
+      expect.objectContaining({
+        directory: "ag-skill",
+        apps: expect.objectContaining({ antigravity: true, claude: false }),
+      }),
+      expect.objectContaining({
+        directory: "cl-skill",
+        apps: expect.objectContaining({ antigravity: false, claude: true }),
+      }),
+    ]);
   });
 });

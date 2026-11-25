@@ -26,6 +26,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { SKILLS_APP_IDS } from "@/config/appConfig";
 import type { AppId } from "@/lib/api/types";
 import type { SkillGroup } from "@/lib/api/skillGroups";
 import { useInstalledSkills } from "@/hooks/useSkills";
@@ -38,15 +39,17 @@ import {
 import { SkillGroupManageDialog } from "./SkillGroupManageDialog";
 
 interface SkillGroupSwitcherProps {
-  /** 技能组应用到哪个应用（Skills 页当前查看的应用） */
-  app: AppId;
+  /** 仅用于管理弹窗内默认展示的 Agent 开关列（缺省展示全部 SKILLS_APP_IDS） */
+  appIds?: AppId[];
 }
 
 /**
- * Skills 页「技能组」切换器：一键把当前应用的 Skill 启用状态切成某个组。
- * 当前组由后端按应用记录，不根据技能集合推断。
+ * Skills 页「技能组」切换器：每个技能组保存全部 Agent 各自的 Skill 启用矩阵，
+ * 一键切换即可将所有 Agent 恢复为该组保存的配置。
  */
-export function SkillGroupSwitcher({ app }: SkillGroupSwitcherProps) {
+export function SkillGroupSwitcher({
+  appIds = SKILLS_APP_IDS,
+}: SkillGroupSwitcherProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -55,7 +58,7 @@ export function SkillGroupSwitcher({ app }: SkillGroupSwitcherProps) {
 
   const { data: groups = [] } = useSkillGroupsQuery();
   const { data: currentId, isPending: currentPending } =
-    useCurrentSkillGroupQuery(app);
+    useCurrentSkillGroupQuery();
   const writePending = useIsMutating({ mutationKey: ["skills", "write"] }) > 0;
   const { data: installedSkills = [] } = useInstalledSkills();
   const applyMutation = useApplySkillGroupMutation();
@@ -71,7 +74,7 @@ export function SkillGroupSwitcher({ app }: SkillGroupSwitcherProps) {
   const handleApply = (group: SkillGroup) => {
     if (writePending || currentPending) return;
     setOpen(false);
-    applyMutation.mutate({ id: group.id, app, name: group.name });
+    applyMutation.mutate({ id: group.id, name: group.name });
   };
 
   const closeCreateDialog = () => {
@@ -82,7 +85,7 @@ export function SkillGroupSwitcher({ app }: SkillGroupSwitcherProps) {
   const handleCreate = () => {
     const name = newName.trim();
     if (!name) return;
-    createMutation.mutate({ name, app }, { onSuccess: closeCreateDialog });
+    createMutation.mutate({ name }, { onSuccess: closeCreateDialog });
   };
 
   return (
@@ -164,7 +167,7 @@ export function SkillGroupSwitcher({ app }: SkillGroupSwitcherProps) {
                 {groups.length > 0 && (
                   <CommandItem
                     value="__manage__"
-                    disabled={writePending || currentPending}
+                    disabled={writePending}
                     keywords={[t("skills.group.manage")]}
                     onSelect={() => {
                       setOpen(false);
@@ -221,6 +224,7 @@ export function SkillGroupSwitcher({ app }: SkillGroupSwitcherProps) {
 
       <SkillGroupManageDialog
         isOpen={isManageOpen}
+        appIds={appIds}
         onClose={() => setIsManageOpen(false)}
       />
     </>

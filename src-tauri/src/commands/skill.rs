@@ -5,17 +5,17 @@
 //! - SSOT 存储在 ~/.mskills/skills/
 
 use crate::app_config::{AppType, InstalledSkill, UnmanagedSkill};
-use crate::error::format_skill_error;
 use crate::services::skill::{
-    DiscoverableSkill, ImportSkillSelection, MigrationResult, Skill, SkillBackupEntry,
-    SkillDocument, SkillDocumentSaveResult, SkillFileEntry, SkillRepo, SkillService,
-    SkillStorageLocation, SkillUninstallResult, SkillUpdateInfo, SkillsShLeaderboardResult,
-    SkillsShLeaderboardView, SkillsShSearchResult,
+    DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillBackupEntry, SkillDocument,
+    SkillDocumentSaveResult, SkillFileEntry, SkillRepo, SkillService, SkillStorageLocation,
+    SkillUninstallResult, SkillUpdateInfo, SkillsShLeaderboardResult, SkillsShLeaderboardView,
+    SkillsShSearchResult,
 };
 use crate::store::AppState;
 use std::str::FromStr;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 
 /// SkillService 状态包装
 pub struct SkillServiceState(pub Arc<SkillService>);
@@ -71,6 +71,20 @@ pub fn list_skill_files(
     app_state: State<'_, AppState>,
 ) -> Result<Vec<SkillFileEntry>, String> {
     SkillService::list_skill_files(&app_state.db, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn open_skill_folder(
+    id: String,
+    handle: AppHandle,
+    app_state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let dir = SkillService::get_skill_folder_path(&app_state.db, &id).map_err(|e| e.to_string())?;
+    handle
+        .opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<String>)
+        .map_err(|e| format!("打开技能目录失败: {e}"))?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -290,118 +304,6 @@ pub async fn get_best_skills_ranking(
             log::warn!("ranking fetch failed: {e}");
             "ranking unavailable".to_string()
         })
-}
-
-// ========== 兼容旧 API 的命令 ==========
-
-/// 获取技能列表（兼容旧 API）
-#[tauri::command]
-pub async fn get_skills(
-    service: State<'_, SkillServiceState>,
-    app_state: State<'_, AppState>,
-) -> Result<Vec<Skill>, String> {
-    let repos = app_state.db.get_skill_repos().map_err(|e| e.to_string())?;
-    service
-        .0
-        .list_skills(repos, &app_state.db)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// 获取指定应用的技能列表（兼容旧 API）
-#[tauri::command]
-pub async fn get_skills_for_app(
-    app: String,
-    service: State<'_, SkillServiceState>,
-    app_state: State<'_, AppState>,
-) -> Result<Vec<Skill>, String> {
-    // 新版本不再区分应用，统一返回所有技能
-    let _ = parse_app_type(&app)?; // 验证 app 参数有效
-    get_skills(service, app_state).await
-}
-
-/// 安装技能（兼容旧 API）
-#[tauri::command]
-pub async fn install_skill(
-    directory: String,
-    service: State<'_, SkillServiceState>,
-    app_state: State<'_, AppState>,
-) -> Result<bool, String> {
-    install_skill_for_app("claude".to_string(), directory, service, app_state).await
-}
-
-/// 安装指定应用的技能（兼容旧 API）
-#[tauri::command]
-pub async fn install_skill_for_app(
-    app: String,
-    directory: String,
-    service: State<'_, SkillServiceState>,
-    app_state: State<'_, AppState>,
-) -> Result<bool, String> {
-    let app_type = parse_app_type(&app)?;
-
-    // 先获取技能信息
-    let repos = app_state.db.get_skill_repos().map_err(|e| e.to_string())?;
-    let skills = service
-        .0
-        .discover_available(repos)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let skill = skills
-        .into_iter()
-        .find(|s| {
-            let install_name = std::path::Path::new(&s.directory)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| s.directory.clone());
-            install_name.eq_ignore_ascii_case(&directory)
-                || s.directory.eq_ignore_ascii_case(&directory)
-        })
-        .ok_or_else(|| {
-            format_skill_error(
-                "SKILL_NOT_FOUND",
-                &[("directory", &directory)],
-                Some("checkRepoUrl"),
-            )
-        })?;
-
-    service
-        .0
-        .install(&app_state.db, &skill, &app_type)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    Ok(true)
-}
-
-/// 卸载技能（兼容旧 API）
-#[tauri::command]
-pub fn uninstall_skill(
-    directory: String,
-    app_state: State<'_, AppState>,
-) -> Result<SkillUninstallResult, String> {
-    uninstall_skill_for_app("claude".to_string(), directory, app_state)
-}
-
-/// 卸载指定应用的技能（兼容旧 API）
-#[tauri::command]
-pub fn uninstall_skill_for_app(
-    app: String,
-    directory: String,
-    app_state: State<'_, AppState>,
-) -> Result<SkillUninstallResult, String> {
-    let _ = parse_app_type(&app)?; // 验证参数
-
-    // 通过 directory 找到对应的 skill id
-    let skills = SkillService::get_all_installed(&app_state.db).map_err(|e| e.to_string())?;
-
-    let skill = skills
-        .into_iter()
-        .find(|s| s.directory.eq_ignore_ascii_case(&directory))
-        .ok_or_else(|| format!("未找到已安装的 Skill: {directory}"))?;
-
-    SkillService::uninstall(&app_state.db, &skill.id).map_err(|e| e.to_string())
 }
 
 // ========== 仓库管理命令 ==========

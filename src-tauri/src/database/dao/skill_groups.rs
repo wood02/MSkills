@@ -104,9 +104,21 @@ impl Database {
 
     pub fn get_current_skill_group_id(&self, app: &str) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
+        let direct: Option<String> = conn
+            .query_row(
+                "SELECT g.id FROM skill_groups g JOIN settings s ON s.value = g.id WHERE s.key = ?1",
+                [format!("{CURRENT_GROUP_PREFIX}{app}")],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        if direct.is_some() || app != "global" {
+            return Ok(direct);
+        }
+        // 兼容旧版按应用记录的当前组，首次升级时兜底读取
         conn.query_row(
-            "SELECT g.id FROM skill_groups g JOIN settings s ON s.value = g.id WHERE s.key = ?1",
-            [format!("{CURRENT_GROUP_PREFIX}{app}")],
+            "SELECT g.id FROM skill_groups g JOIN settings s ON s.value = g.id WHERE s.key LIKE ?1 ORDER BY s.key LIMIT 1",
+            [format!("{CURRENT_GROUP_PREFIX}%")],
             |row| row.get(0),
         )
         .optional()
@@ -133,7 +145,7 @@ impl Database {
         Ok(())
     }
 
-    /// Commit desired state and the selected group's membership together.
+    /// Commit desired state and auto-sync the active skill group's per-agent membership.
     pub fn update_skill_selection(
         &self,
         id: &str,
@@ -147,21 +159,78 @@ impl Database {
         if !matches!(app, AppType::Pi) && !Self::update_skill_apps_on_conn(&tx, id, apps)? {
             return Err(AppError::InvalidInput(format!("Skill not found: {id}")));
         }
-        let current: Option<(String, String)> = tx.query_row(
-            "SELECT g.id,g.skills FROM skill_groups g JOIN settings s ON s.value = g.id WHERE s.key = ?1",
-            [format!("{CURRENT_GROUP_PREFIX}{}", app.as_str())],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional().map_err(|e| AppError::Database(e.to_string()))?;
-        if let Some((group_id, raw)) = current {
-            let mut ids: Vec<String> = serde_json::from_str(&raw)
-                .map_err(|e| AppError::Config(format!("Invalid skill group: {e}")))?;
-            ids.retain(|member| member != id);
-            if apps.is_enabled_for(app) {
-                ids.push(id.to_string());
+
+        let app_key = format!("{CURRENT_GROUP_PREFIX}{}", app.as_str());
+        let global_key = format!("{CURRENT_GROUP_PREFIX}global");
+        let mut targets: Vec<(String, String, bool)> = Vec::new();
+        for (setting_key, is_global) in [(&global_key, true), (&app_key, false)] {
+            let current: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT g.id,g.skills FROM skill_groups g JOIN settings s ON s.value = g.id WHERE s.key = ?1",
+                    [setting_key],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            if let Some((group_id, raw)) = current {
+                if !targets.iter().any(|(gid, _, _)| gid == &group_id) {
+                    targets.push((group_id, raw, is_global));
+                }
             }
-            ids.sort();
-            ids.dedup();
-            let json = serde_json::to_string(&ids).map_err(|e| AppError::Config(e.to_string()))?;
+        }
+
+        let enabled = apps.is_enabled_for(app);
+        for (group_id, raw, is_global) in targets {
+            let value: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| AppError::Config(format!("Invalid skill group: {e}")))?;
+            let json = match value {
+                serde_json::Value::Object(_) => {
+                    let mut map: std::collections::BTreeMap<String, Vec<String>> =
+                        serde_json::from_value(value)
+                            .map_err(|e| AppError::Config(format!("Invalid skill group: {e}")))?;
+                    let entry = map.entry(app.as_str().to_string()).or_default();
+                    entry.retain(|member| member != id);
+                    if enabled {
+                        entry.push(id.to_string());
+                    }
+                    entry.sort();
+                    entry.dedup();
+                    serde_json::to_string(&map).map_err(|e| AppError::Config(e.to_string()))?
+                }
+                serde_json::Value::Array(_) if is_global => {
+                    let legacy: Vec<String> = serde_json::from_value(value)
+                        .map_err(|e| AppError::Config(format!("Invalid skill group: {e}")))?;
+                    let mut map: std::collections::BTreeMap<String, Vec<String>> =
+                        crate::services::skill_group::SKILL_GROUP_APPS
+                            .iter()
+                            .map(|candidate| (candidate.as_str().to_string(), legacy.clone()))
+                            .collect();
+                    let entry = map.entry(app.as_str().to_string()).or_default();
+                    entry.retain(|member| member != id);
+                    if enabled {
+                        entry.push(id.to_string());
+                    }
+                    entry.sort();
+                    entry.dedup();
+                    serde_json::to_string(&map).map_err(|e| AppError::Config(e.to_string()))?
+                }
+                serde_json::Value::Array(_) => {
+                    let mut ids: Vec<String> = serde_json::from_value(value)
+                        .map_err(|e| AppError::Config(format!("Invalid skill group: {e}")))?;
+                    ids.retain(|member| member != id);
+                    if enabled {
+                        ids.push(id.to_string());
+                    }
+                    ids.sort();
+                    ids.dedup();
+                    serde_json::to_string(&ids).map_err(|e| AppError::Config(e.to_string()))?
+                }
+                _ => {
+                    return Err(AppError::Config(
+                        "Invalid skill group payload".to_string(),
+                    ));
+                }
+            };
             tx.execute(
                 "UPDATE skill_groups SET skills = ?1,updated_at = ?2 WHERE id = ?3",
                 params![json, chrono::Utc::now().timestamp(), group_id],

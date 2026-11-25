@@ -3,16 +3,19 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Trash2, ExternalLink, Plus } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { Trash2, ExternalLink, Plus, Loader2 } from "lucide-react";
 import { settingsApi } from "@/lib/api";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import type { DiscoverableSkill, SkillRepo } from "@/lib/api/skills";
+import { cn } from "@/lib/utils";
 
 interface RepoManagerPanelProps {
   repos: SkillRepo[];
   skills: DiscoverableSkill[];
   onAdd: (repo: SkillRepo) => Promise<void>;
   onRemove: (owner: string, name: string) => Promise<void>;
+  onToggle?: (repo: SkillRepo, enabled: boolean) => Promise<void>;
   onClose: () => void;
 }
 
@@ -21,12 +24,15 @@ export function RepoManagerPanel({
   skills,
   onAdd,
   onRemove,
+  onToggle,
   onClose,
 }: RepoManagerPanelProps) {
   const { t } = useTranslation();
   const [repoUrl, setRepoUrl] = useState("");
   const [branch, setBranch] = useState("");
   const [error, setError] = useState("");
+  const [isAdding, setIsAdding] = useState(false);
+  const [busyRepoKey, setBusyRepoKey] = useState<string | null>(null);
 
   const getSkillCount = (repo: SkillRepo) =>
     skills.filter(
@@ -52,6 +58,7 @@ export function RepoManagerPanel({
   };
 
   const handleAdd = async () => {
+    if (isAdding) return;
     setError("");
 
     const parsed = parseRepoUrl(repoUrl);
@@ -60,11 +67,12 @@ export function RepoManagerPanel({
       return;
     }
 
+    setIsAdding(true);
     try {
       await onAdd({
         owner: parsed.owner,
         name: parsed.name,
-        branch: branch || "main",
+        branch: branch.trim() || "main",
         enabled: true,
       });
 
@@ -72,6 +80,30 @@ export function RepoManagerPanel({
       setBranch("");
     } catch (e) {
       setError(e instanceof Error ? e.message : t("skills.repo.addFailed"));
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  const handleToggle = async (repo: SkillRepo, enabled: boolean) => {
+    if (!onToggle || busyRepoKey !== null) return;
+    const key = `${repo.owner}/${repo.name}`;
+    setBusyRepoKey(key);
+    try {
+      await onToggle(repo, enabled);
+    } finally {
+      setBusyRepoKey(null);
+    }
+  };
+
+  const handleRemove = async (owner: string, name: string) => {
+    if (busyRepoKey !== null) return;
+    const key = `${owner}/${name}`;
+    setBusyRepoKey(key);
+    try {
+      await onRemove(owner, name);
+    } finally {
+      setBusyRepoKey(null);
     }
   };
 
@@ -103,7 +135,11 @@ export function RepoManagerPanel({
               id="repo-url"
               placeholder={t("skills.repo.urlPlaceholder")}
               value={repoUrl}
+              disabled={isAdding}
               onChange={(e) => setRepoUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleAdd();
+              }}
               className="mt-2"
             />
           </div>
@@ -115,7 +151,11 @@ export function RepoManagerPanel({
               id="branch"
               placeholder={t("skills.repo.branchPlaceholder")}
               value={branch}
+              disabled={isAdding}
               onChange={(e) => setBranch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleAdd();
+              }}
               className="mt-2"
             />
           </div>
@@ -123,12 +163,17 @@ export function RepoManagerPanel({
             <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
           )}
           <Button
-            onClick={handleAdd}
+            onClick={() => void handleAdd()}
+            disabled={isAdding || !repoUrl.trim()}
             className="bg-primary text-primary-foreground hover:bg-primary/90"
             type="button"
           >
-            <Plus className="h-4 w-4 mr-2" />
-            {t("skills.repo.add")}
+            {isAdding ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Plus className="h-4 w-4 mr-2" />
+            )}
+            {isAdding ? t("skills.repo.adding") : t("skills.repo.add")}
           </Button>
         </div>
       </div>
@@ -146,48 +191,78 @@ export function RepoManagerPanel({
           </div>
         ) : (
           <div className="space-y-3">
-            {repos.map((repo) => (
-              <div
-                key={`${repo.owner}/${repo.name}`}
-                className="flex items-center justify-between glass-card rounded-xl px-4 py-3"
-              >
-                <div>
-                  <div className="text-sm font-medium text-foreground">
-                    {repo.owner}/{repo.name}
+            {repos.map((repo) => {
+              const repoKey = `${repo.owner}/${repo.name}`;
+              const isBusy = busyRepoKey === repoKey;
+              return (
+                <div
+                  key={repoKey}
+                  className={cn(
+                    "flex items-center justify-between gap-3 glass-card rounded-xl px-4 py-3 transition-opacity",
+                    !repo.enabled && "opacity-60",
+                  )}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-foreground truncate">
+                      {repoKey}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {t("skills.repo.branch")}: {repo.branch || "main"}
+                      {repo.enabled ? (
+                        <span className="ml-3 inline-flex items-center rounded-full border border-border-default px-2 py-0.5 text-[11px]">
+                          {t("skills.repo.skillCount", {
+                            count: getSkillCount(repo),
+                          })}
+                        </span>
+                      ) : (
+                        <span className="ml-3 inline-flex items-center rounded-full border border-border-default bg-muted px-2 py-0.5 text-[11px]">
+                          {t("skills.repo.disabled")}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {t("skills.repo.branch")}: {repo.branch || "main"}
-                    <span className="ml-3 inline-flex items-center rounded-full border border-border-default px-2 py-0.5 text-[11px]">
-                      {t("skills.repo.skillCount", {
-                        count: getSkillCount(repo),
-                      })}
-                    </span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {onToggle && (
+                      <Switch
+                        checked={repo.enabled}
+                        disabled={busyRepoKey !== null}
+                        aria-label={t("skills.repo.toggleEnabled", {
+                          repo: repoKey,
+                        })}
+                        onCheckedChange={(checked) =>
+                          void handleToggle(repo, checked)
+                        }
+                      />
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      type="button"
+                      onClick={() => void handleOpenRepo(repo.owner, repo.name)}
+                      title={t("common.view", { defaultValue: "查看" })}
+                      className="hover:bg-black/5 dark:hover:bg-white/5"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      type="button"
+                      disabled={busyRepoKey !== null}
+                      onClick={() => void handleRemove(repo.owner, repo.name)}
+                      title={t("common.delete")}
+                      className="hover:text-red-500 hover:bg-red-100 dark:hover:text-red-400 dark:hover:bg-red-500/10"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </Button>
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    type="button"
-                    onClick={() => handleOpenRepo(repo.owner, repo.name)}
-                    title={t("common.view", { defaultValue: "查看" })}
-                    className="hover:bg-black/5 dark:hover:bg-white/5"
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    type="button"
-                    onClick={() => onRemove(repo.owner, repo.name)}
-                    title={t("common.delete")}
-                    className="hover:text-red-500 hover:bg-red-100 dark:hover:text-red-400 dark:hover:bg-red-500/10"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

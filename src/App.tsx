@@ -138,7 +138,9 @@ function App() {
     activeApp === "claude-desktop" ? "claude" : activeApp;
   const [currentView, setCurrentView] = useState<View>(getInitialView);
   const [skillsDiscoverySource, setSkillsDiscoverySource] =
-    useState<SkillsPageSource>("repos");
+    useState<SkillsPageSource>("skillssh");
+  const [skillsUpdateNoticeVisible, setSkillsUpdateNoticeVisible] =
+    useState(false);
   const [promptSubView, setPromptSubView] = useState<"default" | "rtk">(
     "default",
   );
@@ -196,7 +198,7 @@ function App() {
     skillUpdateCount > 0
       ? `${t("skills.manage")} · ${t("skills.updatesFound", { count: skillUpdateCount })}`
       : t("skills.manage");
-  const skillUpdateBadge = skillUpdateCount > 0 && (
+  const skillUpdateBadge = skillUpdateCount > 0 && currentView !== "skills" && (
     <span
       aria-hidden
       className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-orange-500"
@@ -508,7 +510,7 @@ function App() {
   };
 
   const handleOpenSkillsDiscovery = () => {
-    setSkillsDiscoverySource("repos");
+    setSkillsDiscoverySource("skillssh");
     setCurrentView("skillsDiscovery");
   };
 
@@ -582,6 +584,7 @@ function App() {
               onInteractionBlockedChange={setSkillsManagementBusy}
               onNavigationBlockedChange={setSkillsNavigationBusy}
               onCheckUpdatesStateChange={setSkillsCheckUpdatesState}
+              onUpdateNoticeVisibleChange={setSkillsUpdateNoticeVisible}
               visibleApps={
                 settingsData?.skillsFollowVisibleApps ? visibleApps : undefined
               }
@@ -713,14 +716,19 @@ function App() {
                   className="h-10 w-10 object-contain"
                   draggable={false}
                 />
-                {/* 技能组作用于当前查看的应用，不支持 Skill 的应用退回 Claude */}
+                {/* 技能组：整套全部 Agent 的 Skill 启用配置快照 */}
                 {currentView === "skills" && (
                   <>
                     <SkillGroupSwitcher
-                      app={
-                        SKILLS_APP_IDS.includes(activeApp)
-                          ? activeApp
-                          : "claude"
+                      appIds={
+                        settingsData?.skillsFollowVisibleApps
+                          ? SKILLS_APP_IDS.filter((app) =>
+                              app === "claude"
+                                ? visibleApps.claude ||
+                                  visibleApps["claude-desktop"]
+                                : Boolean(visibleApps[app]),
+                            )
+                          : SKILLS_APP_IDS
                       }
                     />
                     <div aria-hidden className="mx-1 h-5 w-px bg-border" />
@@ -907,7 +915,8 @@ function App() {
                         ? t("skills.checkingUpdates")
                         : t("skills.checkUpdates")}
                       {skillUpdateCount > 0 &&
-                        !skillsCheckUpdatesState.isChecking && (
+                        !skillsCheckUpdatesState.isChecking &&
+                        !skillsUpdateNoticeVisible && (
                           <span className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 min-w-3.5 rounded-full bg-orange-500 px-1 text-center text-[10px] font-medium leading-[15px] text-white">
                             {skillUpdateCount}
                           </span>

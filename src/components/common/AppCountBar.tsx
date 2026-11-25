@@ -158,7 +158,7 @@ export const AppCountBar: React.FC<AppCountBarProps> = ({
           key={app}
           variant="secondary"
           className={cn(
-            "h-7 rounded-lg border pl-1.5 pr-2.5 text-xs",
+            "h-7 gap-1.5 rounded-lg border pl-1.5 pr-2.5 text-xs",
             idle
               ? "border-border/70 bg-muted/65 text-muted-foreground"
               : APP_ICON_MAP[app].badgeClass,
@@ -219,7 +219,7 @@ export const AppCountBar: React.FC<AppCountBarProps> = ({
             onClick={() => triggerBulkToggle(app, !allEnabled)}
             className={cn(
               badgeVariants({ variant: "secondary" }),
-              "h-7 shrink-0 cursor-pointer select-none whitespace-nowrap rounded-lg border pl-1.5 pr-2.5 text-xs transition-colors focus:ring-0 focus:ring-offset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed",
+              "h-7 shrink-0 cursor-pointer select-none whitespace-nowrap gap-1.5 rounded-lg border pl-1.5 pr-2.5 text-xs transition-colors focus:ring-0 focus:ring-offset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed",
               idle
                 ? "border-border/70 bg-muted/65 text-muted-foreground hover:bg-muted hover:text-foreground"
                 : APP_ICON_MAP[app].badgeClass,

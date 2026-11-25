@@ -7,9 +7,9 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 
 const SKILL_GROUPS_KEY = ["skillGroups"];
 
-export const useCurrentSkillGroupQuery = (app: AppId) =>
+export const useCurrentSkillGroupQuery = (app?: AppId) =>
   useQuery({
-    queryKey: [...SKILL_GROUPS_KEY, "current", app],
+    queryKey: [...SKILL_GROUPS_KEY, "current", app ?? "global"],
     queryFn: () => skillGroupsApi.getCurrent(app),
   });
 
@@ -25,7 +25,7 @@ export const useCreateSkillGroupMutation = () => {
 
   return useMutation({
     mutationKey: ["skills", "write"],
-    mutationFn: ({ name, app }: { name: string; app: AppId }) =>
+    mutationFn: ({ name, app }: { name: string; app?: AppId }) =>
       skillGroupsApi.create(name, app),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: SKILL_GROUPS_KEY });
@@ -50,6 +50,32 @@ export const useRenameSkillGroupMutation = () => {
       skillGroupsApi.rename(id, name),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: SKILL_GROUPS_KEY });
+    },
+    onError: (error: Error) => {
+      const detail = extractErrorMessage(error) || t("common.unknown");
+      toast.error(t("skills.group.updateFailed", { detail }), {
+        closeButton: true,
+      });
+    },
+  });
+};
+
+export const useUpdateSkillGroupSkillsMutation = () => {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+
+  return useMutation({
+    mutationKey: ["skills", "write"],
+    mutationFn: ({
+      id,
+      appSkills,
+    }: {
+      id: string;
+      appSkills: Record<string, string[]>;
+    }) => skillGroupsApi.updateAppSkills(id, appSkills),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: SKILL_GROUPS_KEY });
+      toast.success(t("skills.group.membersSaved"), { closeButton: true });
     },
     onError: (error: Error) => {
       const detail = extractErrorMessage(error) || t("common.unknown");
@@ -85,12 +111,18 @@ export const useApplySkillGroupMutation = () => {
 
   return useMutation({
     mutationKey: ["skills", "write"],
-    mutationFn: ({ id, app }: { id: string; app: AppId; name: string }) =>
-      skillGroupsApi.apply(id, app),
+    mutationFn: ({
+      id,
+      app,
+    }: {
+      id: string;
+      app?: AppId;
+      name: string;
+    }) => skillGroupsApi.apply(id, app),
     onSuccess: async (warnings, { name }) => {
       if (warnings.length > 0) {
         toast.warning(
-          t("profiles.applyWarnings", {
+          t("skills.group.applyWarnings", {
             warningCount: warnings.length,
             details: warnings.join("\n"),
           }),

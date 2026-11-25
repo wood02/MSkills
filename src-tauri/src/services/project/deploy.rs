@@ -448,8 +448,8 @@ pub fn deploy_skill_group_to_project(
     let group = db
         .get_skill_group(group_id)?
         .ok_or_else(|| anyhow!("技能组不存在: {group_id}"))?;
-    let group_skill_ids: Vec<String> =
-        serde_json::from_str(&group.skills).map_err(|e| anyhow!("解析技能组条目失败: {e}"))?;
+    let group_skill_ids = crate::services::skill_group::decode_union_ids(&group.skills)
+        .map_err(|e| anyhow!("解析技能组条目失败: {e}"))?;
 
     let installed = db.get_all_installed_skills()?;
     let mut existing_ids = Vec::new();

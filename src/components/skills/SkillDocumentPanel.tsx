@@ -3,13 +3,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   FileCode,
   FileText,
   Folder,
   FolderOpen,
 } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import {
   skillsApi,
   type InstalledSkill,
@@ -172,6 +175,7 @@ export function SkillDocumentPanel({
   const [content, setContent] = useState("");
   const [editing, setEditing] = useState(startEditing);
   const [saving, setSaving] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const savingRef = useRef(false);
   const dirty = document !== null && content !== document.content;
@@ -463,9 +467,58 @@ export function SkillDocumentPanel({
                     </span>
                   )}
                 </div>
-                <p className="break-all text-xs text-muted-foreground">
-                  {document.path}
-                </p>
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5">
+                  <p className="min-w-0 flex-1 break-all font-mono text-xs text-muted-foreground">
+                    {document.path}
+                  </p>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={async () => {
+                        try {
+                          await copyText(document.path);
+                          setCopiedPath(true);
+                          toast.success(t("skills.document.pathCopied"), {
+                            closeButton: true,
+                          });
+                          setTimeout(() => setCopiedPath(false), 1500);
+                        } catch (err) {
+                          toast.error(t("common.error"), {
+                            description: String(err),
+                          });
+                        }
+                      }}
+                    >
+                      {copiedPath ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {t("skills.document.copyPath")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={async () => {
+                        try {
+                          await skillsApi.openFolder(skill.id);
+                        } catch (err) {
+                          toast.error(t("common.error"), {
+                            description: String(err),
+                          });
+                        }
+                      }}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {t("skills.openFolder")}
+                    </Button>
+                  </div>
+                </div>
                 {skill.repoOwner && (
                   <p className="text-xs text-muted-foreground">
                     {t("skills.document.updateWarning")}
