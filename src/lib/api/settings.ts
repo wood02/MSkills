@@ -76,12 +76,30 @@ export const settingsApi = {
     return await invoke("pick_directory", { defaultPath });
   },
 
+  async openAppConfigFolder(): Promise<boolean> {
+    return await invoke("open_app_config_folder");
+  },
+
+  async openLogFolder(): Promise<boolean> {
+    return await invoke("open_log_folder");
+  },
+
+  async detectInstalledTerminals(): Promise<string[]> {
+    return await invoke("detect_installed_terminals");
+  },
+
   async getAppConfigDirOverride(): Promise<string | null> {
     return await invoke("get_app_config_dir_override");
   },
 
-  async setAppConfigDirOverride(path: string | null): Promise<boolean> {
-    return await invoke("set_app_config_dir_override", { path });
+  async setAppConfigDirOverride(
+    path: string | null,
+    migrate?: boolean,
+  ): Promise<boolean> {
+    return await invoke(
+      "set_app_config_dir_override",
+      migrate === undefined ? { path } : { path, migrate },
+    );
   },
 
   async listClaudeCodePlugins(): Promise<ClaudeCodePlugin[]> {
@@ -101,14 +119,6 @@ export const settingsApi = {
 
   async setCodexPluginEnabled(id: string, enabled: boolean): Promise<void> {
     await invoke("set_codex_plugin_enabled", { id, enabled });
-  },
-
-  async applyClaudeOnboardingSkip(): Promise<boolean> {
-    return await invoke("apply_claude_onboarding_skip");
-  },
-
-  async clearClaudeOnboardingSkip(): Promise<boolean> {
-    return await invoke("clear_claude_onboarding_skip");
   },
 
   async saveFileDialog(defaultName: string): Promise<string | null> {

@@ -3495,6 +3495,30 @@ fn run_terminal_osascript(applescript: &str, terminal_label: &str) -> Result<(),
     Ok(())
 }
 
+/// macOS: Netcatty（通过 --open-terminal-shell 在新建本地终端标签页执行脚本）
+#[cfg(target_os = "macos")]
+fn launch_macos_netcatty(script_file: &std::path::Path) -> Result<(), String> {
+    use std::process::Command;
+
+    let script_path = script_file.to_string_lossy().to_string();
+    let status = Command::new("open")
+        .args([
+            "-a",
+            "Netcatty",
+            "--args",
+            "--open-terminal-shell",
+            &script_path,
+        ])
+        .status()
+        .map_err(|e| format!("启动 Netcatty 失败: {e}"))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("启动 Netcatty 失败: 退出码 {:?}", status.code()))
+    }
+}
+
 /// macOS: Terminal.app
 #[cfg(target_os = "macos")]
 fn launch_macos_terminal_app(script_file: &std::path::Path) -> Result<(), String> {
@@ -3880,6 +3904,7 @@ read -r _
             "otty" => launch_macos_otty(&script_file),
             "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
             "kaku" => launch_macos_open_app("Kaku", &script_file, true),
+            "netcatty" => launch_macos_netcatty(&script_file),
             _ => launch_macos_terminal_app(&script_file),
         };
 

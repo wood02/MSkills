@@ -158,16 +158,40 @@ function App() {
     useCheckSkillUpdates();
   const skillUpdateCount = skillUpdates?.length ?? 0;
 
-  // 启动时和之后每 6 小时静默检查一次。查询本身保持 disabled：检查要下载各来源仓库 ZIP，
-  // 不能让切换 Profile 等处的 ["skills"] 失效顺带重新下载。
+  const { data: settingsData } = useSettingsQuery();
+  const startupViewApplied = useRef(false);
+  const initialSkillUpdateChecked = useRef(false);
+
+  // 按配置的频率自动静默检查 Skills 更新（默认每 6 小时；查询本身保持 disabled，避免缓存失效时重复下载仓库 ZIP）
+  const skillUpdateCheckInterval =
+    settingsData?.skillUpdateCheckInterval ?? "6h";
   useEffect(() => {
-    void checkSkillUpdates();
-    const timer = setInterval(
-      () => void checkSkillUpdates(),
-      SKILL_UPDATE_CHECK_INTERVAL_MS,
-    );
+    if (!settingsData || skillUpdateCheckInterval === "off") {
+      return;
+    }
+
+    if (!initialSkillUpdateChecked.current) {
+      initialSkillUpdateChecked.current = true;
+      void checkSkillUpdates();
+    }
+
+    if (skillUpdateCheckInterval === "startup") {
+      return;
+    }
+
+    const intervalMsMap: Record<string, number> = {
+      "1h": 60 * 60 * 1000,
+      "3h": 3 * 60 * 60 * 1000,
+      "6h": SKILL_UPDATE_CHECK_INTERVAL_MS,
+      "12h": 12 * 60 * 60 * 1000,
+      "24h": 24 * 60 * 60 * 1000,
+      "7d": 7 * 24 * 60 * 60 * 1000,
+    };
+    const intervalMs =
+      intervalMsMap[skillUpdateCheckInterval] ?? SKILL_UPDATE_CHECK_INTERVAL_MS;
+    const timer = setInterval(() => void checkSkillUpdates(), intervalMs);
     return () => clearInterval(timer);
-  }, [checkSkillUpdates]);
+  }, [checkSkillUpdates, settingsData, skillUpdateCheckInterval]);
   const skillsButtonTitle =
     skillUpdateCount > 0
       ? `${t("skills.manage")} · ${t("skills.updatesFound", { count: skillUpdateCount })}`
@@ -183,13 +207,18 @@ function App() {
     localStorage.setItem(VIEW_STORAGE_KEY, currentView);
   }, [currentView]);
 
-  const { data: settingsData } = useSettingsQuery();
-  const startupViewApplied = useRef(false);
-
   useEffect(() => {
     if (!settingsData || startupViewApplied.current) return;
     startupViewApplied.current = true;
-    if (settingsData.openSkillsOnStartup) setCurrentView("skills");
+    const preferredStartup =
+      settingsData.startupPage ??
+      (settingsData.openSkillsOnStartup ? "skills" : "last");
+    if (
+      preferredStartup !== "last" &&
+      MAIN_VIEWS.includes(preferredStartup as View)
+    ) {
+      setCurrentView(preferredStartup as View);
+    }
   }, [settingsData]);
 
   const useAppWindowControls =
@@ -527,6 +556,9 @@ function App() {
               onOpenChange={() => setCurrentView("skills")}
               onInteractionBlockedChange={setMcpManagementBusy}
               onBatchStateChange={setMcpBatchState}
+              autoProbeRemote={
+                settingsData ? (settingsData.mcpAutoProbeRemote ?? true) : false
+              }
               visibleApps={
                 settingsData?.skillsFollowVisibleApps ? visibleApps : undefined
               }

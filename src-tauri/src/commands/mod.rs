@@ -2,7 +2,6 @@
 
 mod config;
 mod deeplink;
-mod global_proxy;
 mod import_export;
 mod lightweight;
 mod mcp;
@@ -21,7 +20,6 @@ mod webdav_sync;
 
 pub use config::*;
 pub use deeplink::*;
-pub use global_proxy::*;
 pub use import_export::*;
 pub use lightweight::*;
 pub use mcp::*;

@@ -75,6 +75,24 @@ export interface RemoteSnapshotInfo {
   remotePath: string;
 }
 
+export type StartupPage =
+  | "last"
+  | "skills"
+  | "projects"
+  | "mcp"
+  | "prompts"
+  | "sessions";
+
+export type SkillUpdateCheckInterval =
+  | "off"
+  | "startup"
+  | "1h"
+  | "3h"
+  | "6h"
+  | "12h"
+  | "24h"
+  | "7d";
+
 // 应用设置类型（用于设置对话框与 Tauri API）
 // 存储在本地 ~/.mskills/settings.json，不随数据库同步
 export interface Settings {
@@ -85,45 +103,21 @@ export interface Settings {
   minimizeToTrayOnClose: boolean;
   // 是否启用应用级窗口控制按钮（最小化/最大化/关闭）
   useAppWindowControls?: boolean;
-  // 启用 Claude 插件联动（写入 ~/.claude/config.json 的 primaryApiKey）
-  enableClaudePluginIntegration?: boolean;
-  // 跳过 Claude Code 初次安装确认（写入 ~/.claude.json 的 hasCompletedOnboarding）
-  skipClaudeOnboarding?: boolean;
   // 是否开机自启
   launchOnStartup?: boolean;
   // 静默启动（程序启动时不显示主窗口）
   silentStartup?: boolean;
-  // 是否启用主页面本地代理功能（默认关闭）
-  enableLocalProxy?: boolean;
-  // User has confirmed the local proxy first-run notice
-  proxyConfirmed?: boolean;
-  // User has confirmed the usage query first-run notice
-  usageConfirmed?: boolean;
-  usageDashboardRefreshIntervalMs?: number;
-  // 会话用量自动扫描开关（默认开启=自动模式；关闭后仅手动同步时扫描会话日志，代理记账不受影响）
-  sessionAutoSyncEnabled?: boolean;
-  // Whether to show the failover toggle independently on the main page
-  enableFailoverToggle?: boolean;
-  // Whether to show the project profile switcher on the main page header
-  showProfileSwitcher?: boolean;
+  // 启动时默认打开的页面（默认记住上次）
+  startupPage?: StartupPage;
+  // 启动时自动检查应用更新（默认开启）
+  autoCheckUpdates?: boolean;
   // Open the existing Skills page once when the app starts
   openSkillsOnStartup?: boolean;
   skillsFollowVisibleApps?: boolean;
-  // Preserve Codex ChatGPT login in auth.json when switching third-party providers
-  preserveCodexOfficialAuthOnSwitch?: boolean;
-  // Run official Codex under the shared "custom" provider id so future
-  // sessions share one resume-history bucket with third-party providers
-  unifyCodexSessionHistory?: boolean;
-  // User opted in (enable dialog checkbox) to migrate existing official sessions
-  unifyCodexMigrateExisting?: boolean;
-  // User has confirmed the failover toggle first-run notice
-  failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice
   firstRunNoticeConfirmed?: boolean;
   // User has confirmed the auto-sync traffic warning
   autoSyncConfirmed?: boolean;
-  // User has confirmed the common config first-run notice
-  commonConfigConfirmed?: boolean;
   // 首选语言（可选，默认中文）
   language?: "en" | "zh" | "zh-TW" | "ja";
 
@@ -154,16 +148,6 @@ export interface Settings {
   dshConfigDir?: string;
   dshProfile?: string;
 
-  // ===== 当前供应商 ID（设备级）=====
-  // 当前 Claude 供应商 ID（优先于数据库 is_current）
-  currentProviderClaude?: string;
-  // 当前 Claude Desktop 供应商 ID（优先于数据库 is_current）
-  currentProviderClaudeDesktop?: string;
-  // 当前 Codex 供应商 ID（优先于数据库 is_current）
-  currentProviderCodex?: string;
-  // 当前 Gemini 供应商 ID（优先于数据库 is_current）
-  currentProviderGemini?: string;
-
   // ===== Skill 同步设置 =====
   // Skill 同步方式：auto（默认，优先 symlink）、symlink、copy
   skillSyncMethod?: SkillSyncMethod;
@@ -171,6 +155,14 @@ export interface Settings {
   skillStorageLocation?: SkillStorageLocation;
   // Skills 调用量/Token 周统计口径：rolling_7d（近 7 天）或 calendar_week（本周）
   skillUsageWeekMode?: SkillUsageWeekMode;
+  // Skills 自动检查更新频率："off" | "startup" | "6h"（默认）| "24h"
+  skillUpdateCheckInterval?: SkillUpdateCheckInterval;
+
+  // ===== MCP 设置 =====
+  // 进入 MCP 页面时是否自动探测超过 TTL 的远程 HTTP/SSE 服务（默认开启）
+  mcpAutoProbeRemote?: boolean;
+  // MCP 探测超时时间（秒），留空使用默认值（STDIO 20s / HTTP 15s）
+  mcpProbeTimeoutSecs?: number;
 
   // ===== WebDAV v2 同步设置 =====
   webdavSync?: WebDavSyncSettings;

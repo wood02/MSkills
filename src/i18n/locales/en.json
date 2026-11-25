@@ -267,8 +267,6 @@
     "appliedToClaudePlugin": "Applied to Claude plugin",
     "removedFromClaudePlugin": "Removed from Claude plugin",
     "syncClaudePluginFailed": "Sync Claude plugin failed",
-    "skipClaudeOnboardingFailed": "Failed to skip Claude Code first-run confirmation",
-    "clearClaudeOnboardingSkipFailed": "Failed to restore Claude Code first-run confirmation",
     "updateSuccess": "Provider updated successfully",
     "updateFailed": "Failed to update provider: {{error}}",
     "deleteSuccess": "Provider deleted",
@@ -314,18 +312,6 @@
       "message": "Failover is an advanced feature. Please make sure you understand how it works before enabling.\n\nWe recommend configuring provider priorities in the failover queue first.",
       "confirm": "I understand, enable"
     },
-    "unifyCodexHistory": {
-      "title": "Unified Codex session history",
-      "message": "When enabled, the official subscription and third-party providers share one session history list. Note: resuming an old session across providers may fail because its encrypted_content reasoning cannot be decrypted by another backend.\n\nYou can also migrate your existing official session history into the shared list (originals are backed up to ~/.mskills/backups first and can be restored when you turn this off).",
-      "migrateExisting": "Also migrate existing official session history",
-      "confirm": "I understand, enable"
-    },
-    "unifyCodexHistoryOff": {
-      "title": "Turn off unified session history",
-      "message": "After turning this off, the official subscription and third-party providers return to separate history lists. Sessions created while it was on cannot be attributed to a provider, so they stay in the third-party history and the official subscription will not see them.",
-      "restoreBackup": "Restore the official sessions migrated at enable time back to the official history (exact restore from backup)",
-      "confirm": "Turn off"
-    },
     "usage": {
       "title": "Configure Usage Query",
       "message": "Usage query requires a custom script or API parameters. Please make sure you have obtained the necessary information from your provider.\n\nIf unsure how to configure, please consult your provider's documentation first.",
@@ -360,15 +346,13 @@
     "advanced": {
       "configDir": {
         "title": "Configuration Directory",
-        "description": "Manage storage paths for Claude, Codex and Gemini configurations"
+        "description": "Manage storage paths for CLI tool configurations"
       },
       "proxy": {
         "title": "Local Routing",
         "description": "Control routing service toggle, view status and port info",
         "enableFeature": "Show Routing Toggle on Main Page",
         "enableFeatureDescription": "When enabled, the routing and failover toggles will appear at the top of the main page",
-        "enableFailoverToggle": "Show Failover Toggle on Main Page",
-        "enableFailoverToggleDescription": "When enabled, the failover toggle will appear independently at the top of the main page",
         "running": "Running",
         "stopped": "Stopped"
       },
@@ -384,21 +368,13 @@
         "title": "Cost Pricing",
         "description": "Manage token pricing rules for each model"
       },
-      "globalProxy": {
-        "title": "Global Outbound Proxy",
-        "description": "Configure proxy for MSkills to access external APIs"
-      },
-      "data": {
-        "title": "Data Management",
-        "description": "Import and export local configuration data"
-      },
       "backup": {
         "title": "Backup & Restore",
-        "description": "Manage automatic backups, view and restore database snapshots"
+        "description": "Automatic snapshots, manual restore, and .sql file import/export"
       },
       "cloudSync": {
         "title": "Cloud Sync",
-        "description": "Sync data across devices via WebDAV"
+        "description": "Sync global Skills packages, MCP, Prompts, and app settings via WebDAV / S3 (excludes local projects & usage logs)"
       },
       "rectifier": {
         "title": "Rectifier",
@@ -440,6 +416,7 @@
           "trace": "Trace"
         },
         "levelHint": "Log level descriptions:",
+        "openFolder": "Open Log Folder",
         "levelDesc": {
           "error": "Critical errors only",
           "warn": "Errors + warnings",
@@ -450,14 +427,14 @@
       }
     },
     "language": "Language",
-    "languageHint": "Preview interface language immediately after switching, takes effect permanently after saving.",
+    "languageHint": "Changes take effect immediately.",
     "theme": "Theme",
     "themeHint": "Choose the appearance theme for the app, takes effect immediately.",
     "themeLight": "Light",
     "themeDark": "Dark",
     "themeSystem": "System",
     "importExport": "SQL Import/Export",
-    "importExportHint": "Import or export database SQL backups for migration or restore (import supports only backups exported by MSkills).",
+    "importExportHint": "Export or import app settings, MCP servers, and Prompts from the database (excludes on-disk Skills files; restoring keeps local Skills untouched).",
     "exportConfig": "Export SQL Backup",
     "selectConfigFile": "Select SQL File",
     "noFileSelected": "No configuration file selected.",
@@ -473,7 +450,6 @@
     "selectFileFailed": "Please choose a valid SQL backup file",
     "configCorrupted": "SQL file may be corrupted or invalid",
     "backupId": "Backup ID",
-    "dbOnlyScopeHint": "Restores database config only; local global Skills, project bindings, rule snapshots, and files on disk are preserved. Use Cloud Sync for full Skills restoration.",
     "backupManager": {
       "title": "Database Backups",
       "description": "Automatic database snapshots for restoring to a previous state",
@@ -507,7 +483,7 @@
     },
     "webdavSync": {
       "title": "WebDAV Cloud Sync",
-      "description": "Sync database and skill configurations across devices via WebDAV.",
+      "description": "Syncs global Skills packages (skills.zip), Skill groups & repos, MCP servers, Prompts, and app settings. Local project deployments, rule snapshots, and usage logs stay device-local.",
       "baseUrl": "WebDAV Server URL",
       "baseUrlPlaceholder": "https://dav.example.com/dav/",
       "username": "WebDAV Account",
@@ -698,25 +674,33 @@
     "launchOnStartup": "Launch on Startup",
     "launchOnStartupDescription": "Automatically run MSkills when system starts",
     "silentStartup": "Silent Startup",
-    "silentStartupDescription": "Start in background mode without showing main window",
+    "silentStartupDescription": "Start hidden in the system tray when launching at login (click the tray icon anytime to open the window)",
+    "startupPage": {
+      "title": "Default Startup Page",
+      "description": "Page to open automatically when the app launches (takes effect next launch)",
+      "options": {
+        "last": "Last page",
+        "skills": "Skills",
+        "projects": "Projects",
+        "mcp": "MCP",
+        "prompts": "Prompts",
+        "sessions": "Sessions"
+      }
+    },
+    "autoCheckUpdates": {
+      "title": "Check for Updates on Startup",
+      "description": "Automatically check for new versions in the background on launch; you can still check manually in About"
+    },
     "autoLaunchFailed": "Failed to set auto-launch",
     "minimizeToTray": "Minimize to tray on close",
     "minimizeToTrayDescription": "When checked, clicking the close button will hide to system tray, otherwise the app will exit directly.",
+    "minimizeToTrayBadgeHide": "Hide to tray",
+    "minimizeToTrayBadgeQuit": "Quit app",
+    "minimizeToTrayEnabledDescription": "Clicking the close button hides the window to the system tray while keeping the app running in the background.",
+    "minimizeToTrayDisabledDescription": "Clicking the close button exits the application immediately without staying in the tray.",
     "useAppWindowControls": "Enable app-level window controls",
     "useAppWindowControlsDescription": "Use built-in minimize, maximize/restore, and close buttons in the app header.",
-    "enableClaudePluginIntegration": "Apply to Claude Code extension",
-    "enableClaudePluginIntegrationDescription": "When enabled, the VS Code Claude Code extension provider will switch with this app",
-    "skipClaudeOnboarding": "Skip Claude Code first-run confirmation",
-    "skipClaudeOnboardingDescription": "When enabled, Claude Code will skip the first-run confirmation",
     "codexAuth": "Codex App Enhancements",
-    "preserveCodexOfficialAuthOnSwitch": "Keep official login for direct switches",
-    "preserveCodexOfficialAuthOnSwitchDescription": "Controls third-party switches when local routing is off. Takeover routing always preserves the Codex official login.",
-    "unifyCodexSessionHistory": "Unified Codex session history",
-    "unifyCodexSessionHistoryDescription": "When enabled, the official subscription runs under the shared \"custom\" provider id so official and third-party sessions appear in one history list, optionally migrating existing official sessions in (backed up first). When turning it off, the migrated sessions can be restored from backup. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.",
-    "unifyCodexHistoryRestoreCompleted": "Official session history restored from backup ({{files}} session files, {{rows}} index rows)",
-    "unifyCodexHistoryRestoreFailed": "Failed to restore official session history, please try again",
-    "unifyCodexHistoryRestoreNothing": "No restorable migration backup for the current Codex directory",
-    "unifyCodexHistoryRestoreSkippedToggleOn": "Unified session history was re-enabled; restore skipped",
     "appVisibility": {
       "title": "Homepage Display",
       "description": "Choose which apps to show on the homepage",
@@ -724,24 +708,25 @@
       "codexDesc": "OpenAI Codex CLI",
       "geminiDesc": "Google Gemini CLI",
       "opencodeDesc": "OpenCode CLI",
-      "showProfileSwitcher": "Show preset switcher",
-      "showProfileSwitcherDescription": "Show the preset switcher in the main page header",
       "openSkillsOnStartup": "Open Skills on startup",
       "openSkillsOnStartupDescription": "Automatically open the Skills page on the next app launch",
       "skillsFollowVisibleApps": "Skills follows the main-page app selection",
-      "skillsFollowVisibleAppsDescription": "Show only selected apps with Skills support; keep skills and enabled states"
+      "skillsFollowVisibleAppsDescription": "Show only selected apps with Skills support; keep skills and enabled states",
+      "selectedCount": "{{selected}} / {{total}} selected",
+      "selectAll": "Select all"
     },
     "skillStorage": {
       "title": "Skill Storage Location",
       "description": "Choose where MSkills stores the master copies of your skills",
       "mskills": "MSkills",
       "unified": "~/.agents/skills",
-      "mskillsHint": "Skills are stored in ~/.mskills/skills/ and synced to each app via symlink or copy.",
+      "mskillsHint": "Skills are stored in {{path}} and synced to each app via symlink or copy.",
       "unifiedHint": "Skills are stored in ~/.agents/skills/, the Agent Skills open standard. Compatible tools (Claude Code, Codex, Gemini CLI, etc.) discover skills here natively.",
       "confirmTitle": "Migrate Skill Storage",
       "confirmMessage": "{{count}} skill(s) will be moved to the new location. Continue?",
       "migrationSuccess": "Successfully migrated {{count}} skill(s)",
-      "migrationPartial": "Migrated {{migrated}} skill(s), {{errors}} error(s). Check logs for details."
+      "migrationPartial": "Migrated {{migrated}} skill(s), {{errors}} error(s). Check logs for details.",
+      "migratesBadge": "Migrates on switch"
     },
     "skillSync": {
       "title": "Skill Sync Method",
@@ -762,6 +747,8 @@
       "title": "Preferred Terminal",
       "description": "Choose which terminal app to use when clicking the terminal button",
       "fallbackHint": "If the selected terminal is unavailable, the system default will be used",
+      "installedBadge": "Installed",
+      "notInstalledFallback": "Selected terminal was not detected on this machine and will fall back to the system default",
       "options": {
         "macos": {
           "terminal": "Terminal.app",
@@ -772,12 +759,14 @@
           "otty": "Otty",
           "wezterm": "WezTerm",
           "kaku": "Kaku",
-          "warp": "Warp"
+          "warp": "Warp",
+          "netcatty": "Netcatty"
         },
         "windows": {
           "cmd": "Command Prompt",
           "powershell": "PowerShell",
-          "wt": "Windows Terminal"
+          "wt": "Windows Terminal",
+          "netcatty": "Netcatty"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminal",
@@ -785,7 +774,8 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "netcatty": "Netcatty"
         }
       }
     },
@@ -793,6 +783,17 @@
     "configDirectoryDescription": "When using Claude Code or Codex in environments like WSL, you can manually specify the configuration directory to the one in WSL to keep provider data consistent with the main environment.",
     "appConfigDir": "MSkills Configuration Directory",
     "appConfigDirDescription": "Customize the storage location for MSkills configuration (point to cloud sync folder to enable config sync)",
+    "appConfigDirConfirm": {
+      "title": "Confirm MSkills Configuration Directory Change",
+      "fromLabel": "Current directory",
+      "toLabel": "Target directory",
+      "migrateCheckbox": "Migrate existing data to the new directory (Recommended)",
+      "migrateHint": "Copies the database (mskills.db), Skills directory, and local backups, and updates Skill symlinks across apps and projects. Original files are kept as a safety copy.",
+      "switchOnlyHint": "Switch the path only without copying files (use this when pointing to a folder that already contains MSkills data).",
+      "restartNote": "MSkills must be restarted after saving for the new directory to take effect.",
+      "confirmMigrate": "Migrate & Save",
+      "confirmSwitchOnly": "Switch Directory Only"
+    },
     "browsePlaceholderApp": "e.g., C:\\Users\\Administrator\\.mskills",
     "claudeConfigDir": "Claude Code Configuration Directory",
     "claudeConfigDirDescription": "Override Claude configuration directory (settings.json). Custom directories store .claude.json (MCP) inside the directory; the default ~/.claude directory keeps Claude Code's split ~/.claude.json path.",
@@ -831,6 +832,8 @@
     "browsePlaceholderHermes": "e.g., /home/<your-username>/.hermes",
     "browsePlaceholderPi": "e.g., /home/<your-username>/.pi/agent",
     "browseDirectory": "Browse Directory",
+    "openDirectory": "Open Directory in File Manager",
+    "openDirectoryFailed": "Failed to open directory: {{error}}",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
     "updateTo": "Update to v{{version}}",
@@ -903,35 +906,47 @@
     "restartFailed": "Application restart failed, please manually close and reopen.",
     "devModeRestartHint": "Dev Mode: Automatic restart not supported, please manually restart the application.",
     "saving": "Saving...",
-    "globalProxy": {
-      "label": "Global Proxy",
-      "hint": "Proxy all requests (API, Skills download, etc.). When local routing is enabled, app traffic is also routed through this proxy. Leave empty for direct connection.",
-      "username": "Username (optional)",
-      "password": "Password (optional)",
-      "test": "Test Connection",
-      "scan": "Scan Local Proxies",
-      "clear": "Clear",
-      "scanFailed": "Scan failed: {{error}}",
-      "saved": "Proxy settings saved",
-      "saveFailed": "Save failed: {{error}}",
-      "testSuccess": "Connected! Latency {{latency}}ms",
-      "testFailed": "Connection failed: {{error}}",
-      "pricingDefaultsTitle": "Pricing Defaults",
-      "pricingDefaultsDescription": "Set the default multiplier and pricing model source per app.",
-      "pricingAppLabel": "App",
-      "defaultCostMultiplierLabel": "Default Multiplier",
-      "defaultCostMultiplierHint": "Multiplier for cost calculation, decimals supported.",
-      "pricingModelSourceLabel": "Pricing Model Source",
-      "pricingModelSourceRequest": "Request model",
-      "pricingModelSourceResponse": "Response model",
-      "pricingSave": "Save Pricing Defaults",
-      "pricingSaved": "Pricing defaults saved",
-      "pricingSaveFailed": "Failed to save pricing defaults: {{error}}",
-      "pricingLoadFailed": "Failed to load pricing defaults: {{error}}",
-      "defaultCostMultiplierRequired": "Default multiplier is required",
-      "defaultCostMultiplierInvalid": "Invalid multiplier format"
+    "saveFailedGeneric": "Save failed, please try again",
+    "configDirFooterHint": "Save after changing directory paths",
+    "groups": {
+      "appearanceAndLanguage": "Appearance & Language",
+      "appsAndVisibility": "Home & Apps",
+      "skills": "Skills",
+      "systemAndWindow": "System & Window",
+      "skillsAndStorage": "Skills & Directories",
+      "mcp": "MCP"
     },
-    "saveFailedGeneric": "Save failed, please try again"
+    "skillUpdateCheck": {
+      "title": "Skills Auto Update Check",
+      "description": "Periodically check installed skill repositories for updates in the background; manual checks remain available on the Skills page",
+      "options": {
+        "off": "Off",
+        "startup": "On startup only",
+        "1h": "Every hour",
+        "3h": "Every 3 hours",
+        "6h": "Every 6 hours",
+        "12h": "Every 12 hours",
+        "24h": "Every 24 hours",
+        "7d": "Weekly"
+      }
+    },
+    "mcp": {
+      "autoProbeRemote": {
+        "title": "Auto-probe Remote MCP on Open",
+        "description": "Automatically probe stale (>30 min) remote HTTP/SSE servers when opening the MCP page; local STDIO servers are never auto-started"
+      },
+      "probeTimeout": {
+        "title": "MCP Probe Timeout",
+        "description": "Maximum wait time per connectivity test; increase for slow-starting npx / uvx servers",
+        "options": {
+          "10s": "10s",
+          "20s": "20s (Default)",
+          "30s": "30s",
+          "60s": "60s",
+          "90s": "90s"
+        }
+      }
+    }
   },
   "apps": {
     "claude": "Claude",
@@ -3578,7 +3593,10 @@
     "configHint": "Native DSH route: api, baseURL, apiKeyEnv and models (array of objects with an id). Protocols: openai-completions, openai-responses, anthropic-messages.",
     "profile": "DSH profile",
     "profileHint": "Defaults to web. Use desktop for the desktop app, or the profile chosen when starting dsh. Providers and MCP use this profile; Skills and Prompts use the DSH configuration root.",
-    "profileInvalid": "Use only letters, digits, - and _."
+    "profileInvalid": "Use only letters, digits, - and _.",
+    "profileShortHint": "Used by providers & MCP; Skills and Prompts share the root directory above.",
+    "profileFileHint": "Active file: {{path}}",
+    "autoSavedBadge": "Instant"
   },
   "projects": {
     "navLabel": "Projects",

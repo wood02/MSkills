@@ -740,6 +740,43 @@ impl Database {
         self.backup_database_file_locked(&backup_file_guard)
     }
 
+    /// 通过 SQLite 在线备份 API 将当前数据库一致性复制到指定目标路径（原子落盘，不覆盖已有文件）
+    pub(crate) fn backup_to_file(&self, target_path: &Path) -> Result<(), AppError> {
+        let dir = target_path
+            .parent()
+            .ok_or_else(|| AppError::Config("无效的目标数据库路径".to_string()))?;
+        fs::create_dir_all(dir).map_err(|e| AppError::io(dir, e))?;
+
+        let temp = Builder::new()
+            .prefix(".mskills-migrate-")
+            .suffix(".db.tmp")
+            .tempfile_in(dir)
+            .map_err(|e| AppError::io(dir, e))?;
+
+        {
+            let conn = lock_conn!(self.conn);
+            let mut dest =
+                Connection::open(temp.path()).map_err(|e| AppError::Database(e.to_string()))?;
+            {
+                let backup =
+                    Backup::new(&conn, &mut dest).map_err(|e| AppError::Database(e.to_string()))?;
+                Self::complete_backup(&backup, "迁移数据库")?;
+            }
+            let check: String = dest
+                .query_row("PRAGMA quick_check", [], |r| r.get(0))
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            if check != "ok" {
+                return Err(AppError::Database(format!(
+                    "迁移后的数据库完整性检查失败: {check}"
+                )));
+            }
+        }
+
+        temp.persist_noclobber(target_path)
+            .map_err(|e| AppError::io(target_path, e.error))?;
+        Ok(())
+    }
+
     fn backup_database_file_locked(
         &self,
         backup_file_guard: &BackupFileOperationGuard,

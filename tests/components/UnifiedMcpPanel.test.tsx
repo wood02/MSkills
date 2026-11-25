@@ -125,12 +125,14 @@ function makeServer(id: string, overrides: ServerOverrides = {}): McpServer {
 function renderPanel(
   onInteractionBlockedChange?: (blocked: boolean) => void,
   visibleApps?: React.ComponentProps<typeof UnifiedMcpPanel>["visibleApps"],
+  autoProbeRemote?: boolean,
 ) {
   return render(
     <UnifiedMcpPanel
       onOpenChange={vi.fn()}
       onInteractionBlockedChange={onInteractionBlockedChange}
       visibleApps={visibleApps}
+      autoProbeRemote={autoProbeRemote}
     />,
   );
 }
@@ -354,7 +356,11 @@ describe("UnifiedMcpPanel", () => {
         transport: "stdio",
         latencyMs: 240,
         checkedAt: 1000,
-        serverInfo: { name: "ok-srv", version: "1.0.0", protocolVersion: "2025-03-26" },
+        serverInfo: {
+          name: "ok-srv",
+          version: "1.0.0",
+          protocolVersion: "2025-03-26",
+        },
         toolCount: 1,
         tools: [{ name: "ping", description: "Ping tool" }],
       },
@@ -371,7 +377,9 @@ describe("UnifiedMcpPanel", () => {
     renderPanel();
 
     // 展开 okSrv 详情
-    const okPill = screen.getByRole("button", { name: /mcp\.health\.statusOk/ });
+    const okPill = screen.getByRole("button", {
+      name: /mcp\.health\.statusOk/,
+    });
     expect(okPill).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(okPill);
     expect(okPill).toHaveAttribute("aria-expanded", "true");
@@ -445,11 +453,29 @@ describe("UnifiedMcpPanel", () => {
       ]);
     });
 
-    expect(screen.getAllByRole("button", { name: "Codex" }).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole("button", { name: "Codex" }).length,
+    ).toBeGreaterThan(0);
     expect(
       screen.getAllByRole("button", { name: "Antigravity" }).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Gemini" })).toBeNull();
+  });
+
+  it("skips automatic remote probing on mount when autoProbeRemote is false", async () => {
+    mocks.serversMap = {
+      untestedHttp: makeServer("untestedHttp", {
+        name: "Untested HTTP",
+        server: { type: "http", url: "https://remote.example.com/mcp" },
+      }),
+    };
+
+    renderPanel(undefined, undefined, false);
+
+    await waitFor(() => {
+      expect(screen.getByText("Untested HTTP")).toBeInTheDocument();
+    });
+    expect(mocks.testAllServers).not.toHaveBeenCalled();
   });
 
   it("filters by transport type, conditional tags, and clickable status summary", () => {

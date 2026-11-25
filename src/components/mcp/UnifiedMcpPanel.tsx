@@ -115,6 +115,7 @@ interface UnifiedMcpPanelProps {
   onInteractionBlockedChange?: (blocked: boolean) => void;
   onBatchStateChange?: (state: McpBatchTestState) => void;
   visibleApps?: VisibleApps;
+  autoProbeRemote?: boolean;
 }
 
 export interface UnifiedMcpPanelHandle {
@@ -134,6 +135,7 @@ const UnifiedMcpPanel = React.forwardRef<
       onInteractionBlockedChange,
       onBatchStateChange,
       visibleApps,
+      autoProbeRemote = true,
     },
     ref,
   ) => {
@@ -240,6 +242,7 @@ const UnifiedMcpPanel = React.forwardRef<
     const autoTestedOnEnterRef = React.useRef(false);
     React.useEffect(() => {
       if (
+        !autoProbeRemote ||
         autoTestedOnEnterRef.current ||
         isLoading ||
         serverEntries.length === 0
@@ -258,6 +261,7 @@ const UnifiedMcpPanel = React.forwardRef<
         void testAllServers(staleRemoteIds);
       }
     }, [
+      autoProbeRemote,
       isLoading,
       serverEntries,
       healthResults,

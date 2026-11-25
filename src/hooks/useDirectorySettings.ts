@@ -111,6 +111,7 @@ export interface UseDirectorySettingsResult {
   resolvedDirs: ResolvedDirectories;
   isLoading: boolean;
   initialAppConfigDir?: string;
+  initialResolvedAppConfigDir: string;
   updateDirectory: (app: DirectoryAppId, value?: string) => void;
   updateAppConfigDir: (value?: string) => void;
   browseDirectory: (app: DirectoryAppId) => Promise<void>;
@@ -415,6 +416,8 @@ export function useDirectorySettings({
     resolvedDirs,
     isLoading,
     initialAppConfigDir: initialAppConfigDirRef.current,
+    initialResolvedAppConfigDir:
+      initialAppConfigDirRef.current ?? defaultsRef.current.appConfig,
     updateDirectory,
     updateAppConfigDir,
     browseDirectory,

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FolderOpen } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
@@ -42,21 +44,44 @@ export function LogConfigPanel() {
     }
   };
 
+  const handleOpenLogFolder = async () => {
+    try {
+      await settingsApi.openLogFolder();
+    } catch (e) {
+      toast.error(
+        t("settings.openDirectoryFailed", {
+          error: String(e),
+        }),
+      );
+    }
+  };
+
   if (isLoading) return null;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div className="space-y-0.5">
           <Label>{t("settings.advanced.logConfig.enabled")}</Label>
           <p className="text-xs text-muted-foreground">
             {t("settings.advanced.logConfig.enabledDescription")}
           </p>
         </div>
-        <Switch
-          checked={config.enabled}
-          onCheckedChange={(checked) => handleChange({ enabled: checked })}
-        />
+        <div className="flex shrink-0 items-center gap-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void handleOpenLogFolder()}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            {t("settings.advanced.logConfig.openFolder")}
+          </Button>
+          <Switch
+            checked={config.enabled}
+            onCheckedChange={(checked) => handleChange({ enabled: checked })}
+          />
+        </div>
       </div>
 
       <div className="flex items-center justify-between">

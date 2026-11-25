@@ -267,8 +267,6 @@
     "appliedToClaudePlugin": "Claude プラグインに適用しました",
     "removedFromClaudePlugin": "Claude プラグインから削除しました",
     "syncClaudePluginFailed": "Claude プラグインとの同期に失敗しました",
-    "skipClaudeOnboardingFailed": "Claude Code の初回確認スキップに失敗しました",
-    "clearClaudeOnboardingSkipFailed": "Claude Code の初回確認の復元に失敗しました",
     "updateSuccess": "プロバイダーを更新しました",
     "updateFailed": "プロバイダーの更新に失敗しました: {{error}}",
     "deleteSuccess": "プロバイダーを削除しました",
@@ -314,18 +312,6 @@
       "message": "フェイルオーバーは上級機能です。有効にする前に、その仕組みを理解していることをご確認ください。\n\nフェイルオーバーキューでプロバイダーの優先順位を先に設定することをお勧めします。",
       "confirm": "理解しました、有効にする"
     },
-    "unifyCodexHistory": {
-      "title": "Codex セッション履歴を統一",
-      "message": "オンにすると、公式サブスクリプションとサードパーティが同じセッション履歴リストを共有します。注意：プロバイダーをまたいで古いセッションを再開すると、encrypted_content を相手のバックエンドが復号できず失敗する場合があります。\n\n既存の公式セッション履歴を共有リストへ移行することもできます（移行前に ~/.mskills/backups へ自動バックアップされ、オフにする際に復元を選択できます）。",
-      "migrateExisting": "既存の公式セッション履歴も移行する",
-      "confirm": "理解しました、オンにする"
-    },
-    "unifyCodexHistoryOff": {
-      "title": "セッション履歴の統一をオフにする",
-      "message": "オフにすると、公式サブスクリプションとサードパーティはそれぞれ独立した履歴リストに戻ります。オン期間中に作成されたセッションは提供元を判別できないため、サードパーティの履歴に残り、公式サブスクリプションからは見えなくなります。",
-      "restoreBackup": "オンにした際に移行した公式セッションを公式履歴へ復元する（バックアップから正確に復元）",
-      "confirm": "オフにする"
-    },
     "usage": {
       "title": "使用量クエリの設定",
       "message": "使用量クエリにはカスタムスクリプトまたは API パラメータが必要です。プロバイダーから必要な情報を取得していることをご確認ください。\n\n設定方法が不明な場合は、プロバイダーのドキュメントを先にご確認ください。",
@@ -360,15 +346,13 @@
     "advanced": {
       "configDir": {
         "title": "設定ディレクトリ",
-        "description": "Claude、Codex、Gemini の設定保存パスを管理"
+        "description": "CLI ツールの設定保存パスを管理"
       },
       "proxy": {
         "title": "ローカルルーティング",
         "description": "ルーティングサービスの切り替え、ステータスとポート情報を表示",
         "enableFeature": "メインページにルーティング切り替えを表示",
         "enableFeatureDescription": "有効にすると、メインページ上部にルーティングとフェイルオーバーの切り替えが表示されます",
-        "enableFailoverToggle": "メインページにフェイルオーバー切り替えを表示",
-        "enableFailoverToggleDescription": "有効にすると、メインページ上部にフェイルオーバー切り替えが独立して表示されます",
         "running": "実行中",
         "stopped": "停止中"
       },
@@ -384,21 +368,13 @@
         "title": "コスト計算",
         "description": "各モデルのトークン料金ルールを管理"
       },
-      "globalProxy": {
-        "title": "グローバル送信プロキシ",
-        "description": "MSkills が外部 API にアクセスする際のプロキシを設定"
-      },
-      "data": {
-        "title": "データ管理",
-        "description": "ローカル設定データのインポートとエクスポート"
-      },
       "backup": {
         "title": "バックアップと復元",
-        "description": "自動バックアップの管理、データベーススナップショットの表示と復元"
+        "description": "自動スナップショット、手動復元、および .sql ファイルの入出力"
       },
       "cloudSync": {
         "title": "クラウド同期",
-        "description": "WebDAV でデバイス間のデータを同期"
+        "description": "WebDAV / S3 でグローバル Skills 本体・MCP・Prompts・アプリ設定を同期（ローカルのプロジェクトと統計ログは対象外）"
       },
       "rectifier": {
         "title": "整流器",
@@ -440,6 +416,7 @@
           "trace": "トレース"
         },
         "levelHint": "ログレベルの説明：",
+        "openFolder": "ログフォルダを開く",
         "levelDesc": {
           "error": "重大なエラーのみ",
           "warn": "エラー + 警告",
@@ -450,14 +427,14 @@
       }
     },
     "language": "言語",
-    "languageHint": "切り替えるとすぐにプレビューされ、保存後に永続化されます。",
+    "languageHint": "切り替えるとすぐに反映されます。",
     "theme": "テーマ",
     "themeHint": "アプリのテーマを選択します。すぐに反映されます。",
     "themeLight": "ライト",
     "themeDark": "ダーク",
     "themeSystem": "システム",
     "importExport": "SQL インポート/エクスポート",
-    "importExportHint": "移行や復元用にデータベースの SQL バックアップをインポート/エクスポートします（インポートは MSkills がエクスポートしたバックアップのみ対応）。",
+    "importExportHint": "データベース内の設定・MCP・Prompts を入出力します（ディスク上の Skills ファイルは含まず、復元時もローカルの Skills は変更されません）。",
     "exportConfig": "SQL バックアップをエクスポート",
     "selectConfigFile": "SQL ファイルを選択",
     "noFileSelected": "ファイルが選択されていません。",
@@ -473,7 +450,6 @@
     "selectFileFailed": "有効な SQL バックアップファイルを選択してください",
     "configCorrupted": "SQL ファイルが壊れているか形式が無効な可能性があります",
     "backupId": "バックアップ ID",
-    "dbOnlyScopeHint": "データベース設定のみ復元されます。ローカルのグローバル Skills、プロジェクト紐付け、ルールスナップショット、ディスク上のファイルは保持されます。",
     "backupManager": {
       "title": "データベースバックアップ",
       "description": "以前の状態に復元するための自動データベーススナップショット",
@@ -507,7 +483,7 @@
     },
     "webdavSync": {
       "title": "WebDAV クラウド同期",
-      "description": "WebDAV を使ってデバイス間でデータベースとスキル設定を同期します。",
+      "description": "同期対象：グローバル Skills 本体（skills.zip）、Skills グループ・リポジトリ、MCP、Prompts、アプリ設定。ローカルのプロジェクト配置・ルールスナップショット・利用統計は同期されません。",
       "baseUrl": "WebDAV サーバー URL",
       "baseUrlPlaceholder": "https://example.com/remote.php/dav/files/user",
       "username": "ユーザー名",
@@ -698,25 +674,33 @@
     "launchOnStartup": "起動時に自動実行",
     "launchOnStartupDescription": "システム起動時に MSkills を自動起動します",
     "silentStartup": "サイレント起動",
-    "silentStartupDescription": "起動時にメインウィンドウを表示せず、トレイのみで起動",
+    "silentStartupDescription": "自動起動時にメインウィンドウを開かずトレイのみで待機します（トレイアイコンからいつでも開けます）",
+    "startupPage": {
+      "title": "起動時のデフォルト画面",
+      "description": "アプリ起動時に自動で開く画面を設定します（次回起動時から反映）",
+      "options": {
+        "last": "前回の画面",
+        "skills": "Skills",
+        "projects": "プロジェクト",
+        "mcp": "MCP",
+        "prompts": "Prompts",
+        "sessions": "セッション"
+      }
+    },
+    "autoCheckUpdates": {
+      "title": "起動時にアップデートを自動確認",
+      "description": "起動時にバックグラウンドで新バージョンを確認します。オフでも「情報」タブから手動確認できます"
+    },
     "autoLaunchFailed": "自動起動の設定に失敗しました",
     "minimizeToTray": "閉じるときトレイへ最小化",
     "minimizeToTrayDescription": "チェックすると閉じるボタンでトレイに隠し、オフならアプリを終了します。",
+    "minimizeToTrayBadgeHide": "トレイに隠す",
+    "minimizeToTrayBadgeQuit": "そのまま終了",
+    "minimizeToTrayEnabledDescription": "閉じるボタンでウィンドウをトレイに隠し、バックグラウンドで動作を継続します。",
+    "minimizeToTrayDisabledDescription": "閉じるボタンでアプリをそのまま終了し、トレイに常駐しません。",
     "useAppWindowControls": "アプリ内ウィンドウボタンを有効化",
     "useAppWindowControlsDescription": "有効にすると、アプリヘッダーに最小化・最大化/復元・閉じるボタンを表示します。",
-    "enableClaudePluginIntegration": "Claude Code 拡張に適用",
-    "enableClaudePluginIntegrationDescription": "オンにすると VS Code の Claude Code 拡張のプロバイダーも同期します",
-    "skipClaudeOnboarding": "Claude Code の初回確認をスキップ",
-    "skipClaudeOnboardingDescription": "オンにすると Claude Code の初回インストール確認をスキップします",
     "codexAuth": "Codex アプリ拡張",
-    "preserveCodexOfficialAuthOnSwitch": "直接切替時に公式ログインを保持",
-    "preserveCodexOfficialAuthOnSwitchDescription": "ローカルルーティングが無効な場合のサードパーティ切替を制御します。ルーティング接管中は常に Codex の公式ログインを保持します。",
-    "unifyCodexSessionHistory": "Codex セッション履歴を統一",
-    "unifyCodexSessionHistoryDescription": "オンにすると、公式サブスクリプションも共有の custom プロバイダー ID で動作し、公式とサードパーティのセッションが同じ履歴リストに表示されます。既存の公式セッションの移行も選択できます（移行前に自動バックアップ）。オフにする際はバックアップから復元できます。注意：プロバイダーをまたいで古いセッションを再開すると、encrypted_content の推論内容を相手のバックエンドが復号できず、再開に失敗する場合があります。",
-    "unifyCodexHistoryRestoreCompleted": "バックアップから公式セッション履歴を復元しました（セッションファイル {{files}} 件、インデックス {{rows}} 行）",
-    "unifyCodexHistoryRestoreFailed": "公式セッション履歴の復元に失敗しました。もう一度お試しください",
-    "unifyCodexHistoryRestoreNothing": "現在の Codex ディレクトリに復元可能な移行バックアップはありません",
-    "unifyCodexHistoryRestoreSkippedToggleOn": "統一セッション履歴が再度有効化されたため、復元をスキップしました",
     "appVisibility": {
       "title": "ホームページ表示",
       "description": "ホームページに表示するアプリを選択",
@@ -724,24 +708,25 @@
       "codexDesc": "OpenAI Codex CLI",
       "geminiDesc": "Google Gemini CLI",
       "opencodeDesc": "OpenCode CLI",
-      "showProfileSwitcher": "プリセット切り替えを表示",
-      "showProfileSwitcherDescription": "メイン画面上部にプリセット切り替えを表示します",
       "openSkillsOnStartup": "起動時に Skills を開く",
       "openSkillsOnStartupDescription": "次回の起動時に Skills ページを自動で開きます",
       "skillsFollowVisibleApps": "Skills をメイン画面のアプリ選択に合わせる",
-      "skillsFollowVisibleAppsDescription": "選択された Skills 対応アプリのみ表示し、スキルと有効状態は保持します"
+      "skillsFollowVisibleAppsDescription": "選択された Skills 対応アプリのみ表示し、スキルと有効状態は保持します",
+      "selectedCount": "{{selected}} / {{total}} 選択中",
+      "selectAll": "すべて選択"
     },
     "skillStorage": {
       "title": "スキル保存場所",
       "description": "MSkills がスキルのマスターコピーを保存するディレクトリを選択します",
       "mskills": "MSkills",
       "unified": "~/.agents/skills",
-      "mskillsHint": "スキルは ~/.mskills/skills/ に保存され、シンボリックリンクまたはコピーで各アプリに同期されます。",
+      "mskillsHint": "スキルは {{path}} に保存され、シンボリックリンクまたはコピーで各アプリに同期されます。",
       "unifiedHint": "スキルは ~/.agents/skills/ に保存されます（Agent Skills オープン標準）。対応ツール（Claude Code、Codex、Gemini CLI など）はこのディレクトリのスキルを直接検出します。",
       "confirmTitle": "スキル保存場所の移行",
       "confirmMessage": "{{count}} 個のスキルを新しい場所に移動します。続行しますか？",
       "migrationSuccess": "{{count}} 個のスキルを移行しました",
-      "migrationPartial": "{{migrated}} 個のスキルを移行、{{errors}} 個のエラー。詳細はログを確認してください。"
+      "migrationPartial": "{{migrated}} 個のスキルを移行、{{errors}} 個のエラー。詳細はログを確認してください。",
+      "migratesBadge": "切替時に移行"
     },
     "skillSync": {
       "title": "スキル同期方式",
@@ -762,6 +747,8 @@
       "title": "優先ターミナル",
       "description": "ターミナルボタンをクリックした時に使用するターミナルアプリを選択",
       "fallbackHint": "選択したターミナルが利用できない場合、システムのデフォルトが使用されます",
+      "installedBadge": "インストール済み",
+      "notInstalledFallback": "選択中のターミナルが検出されないため、起動時はシステムデフォルトにフォールバックします",
       "options": {
         "macos": {
           "terminal": "Terminal.app",
@@ -772,12 +759,14 @@
           "otty": "Otty",
           "wezterm": "WezTerm",
           "kaku": "Kaku",
-          "warp": "Warp"
+          "warp": "Warp",
+          "netcatty": "Netcatty"
         },
         "windows": {
           "cmd": "コマンドプロンプト",
           "powershell": "PowerShell",
-          "wt": "Windows Terminal"
+          "wt": "Windows Terminal",
+          "netcatty": "Netcatty"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminal",
@@ -785,7 +774,8 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "netcatty": "Netcatty"
         }
       }
     },
@@ -793,6 +783,17 @@
     "configDirectoryDescription": "WSL などで Claude Code や Codex を使う場合、ここで設定ディレクトリを WSL 側に合わせるとデータを揃えられます。",
     "appConfigDir": "MSkills 設定ディレクトリ",
     "appConfigDirDescription": "MSkills の保存場所をカスタマイズします（クラウド同期フォルダを指定すると設定を同期できます）",
+    "appConfigDirConfirm": {
+      "title": "MSkills 設定ディレクトリの変更を確認",
+      "fromLabel": "現在のディレクトリ",
+      "toLabel": "移行先ディレクトリ",
+      "migrateCheckbox": "現在のディレクトリのデータを移行先にコピーする（推奨）",
+      "migrateHint": "データベース（mskills.db）、Skills ディレクトリ、ローカルバックアップをコピーし、各アプリやプロジェクトの Skills シンボリックリンクを自動更新します。元のファイルは安全のため保持されます。",
+      "switchOnlyHint": "ファイルはコピーせずパスのみ切り替えます（すでに MSkills データがあるフォルダへ切り替える場合に使用してください）。",
+      "restartNote": "変更を反映するには保存後にアプリの再起動が必要です。",
+      "confirmMigrate": "移行して保存",
+      "confirmSwitchOnly": "ディレクトリのみ切替"
+    },
     "browsePlaceholderApp": "例: C:\\\\Users\\\\Administrator\\\\.mskills",
     "claudeConfigDir": "Claude Code 設定ディレクトリ",
     "claudeConfigDirDescription": "Claude の設定ディレクトリ（settings.json）を上書きします。カスタムディレクトリでは .claude.json（MCP）をその中に保存し、既定の ~/.claude では Claude Code の既定どおり ~/.claude.json を使います。",
@@ -831,6 +832,8 @@
     "browsePlaceholderHermes": "例: /home/<your-username>/.hermes",
     "browsePlaceholderPi": "例: /home/<your-username>/.pi/agent",
     "browseDirectory": "ディレクトリを選択",
+    "openDirectory": "ファイルマネージャーで開く",
+    "openDirectoryFailed": "ディレクトリを開けませんでした: {{error}}",
     "resetDefault": "デフォルトに戻す（保存後に反映）",
     "checkForUpdates": "アップデートを確認",
     "updateTo": "v{{version}} に更新",
@@ -903,35 +906,47 @@
     "restartFailed": "アプリの再起動に失敗しました。手動で閉じて再度開いてください。",
     "devModeRestartHint": "開発モードでは自動再起動をサポートしていません。手動で再起動してください。",
     "saving": "保存中...",
-    "globalProxy": {
-      "label": "グローバルプロキシ",
-      "hint": "すべてのリクエスト（API、Skills ダウンロードなど）をプロキシ経由で送信します。ローカルルーティング有効時、アプリのリクエストもこのプロキシを経由します。空欄で直接接続。",
-      "username": "ユーザー名（任意）",
-      "password": "パスワード（任意）",
-      "test": "接続テスト",
-      "scan": "ローカルプロキシをスキャン",
-      "clear": "クリア",
-      "scanFailed": "スキャンに失敗しました: {{error}}",
-      "saved": "ルーティング設定を保存しました",
-      "saveFailed": "保存に失敗しました: {{error}}",
-      "testSuccess": "接続成功！遅延 {{latency}}ms",
-      "testFailed": "接続に失敗しました: {{error}}",
-      "pricingDefaultsTitle": "課金のデフォルト設定",
-      "pricingDefaultsDescription": "アプリごとのデフォルト倍率と課金モードを設定します。",
-      "pricingAppLabel": "アプリ",
-      "defaultCostMultiplierLabel": "デフォルト倍率",
-      "defaultCostMultiplierHint": "コスト計算用の倍率（小数対応）。",
-      "pricingModelSourceLabel": "課金モード",
-      "pricingModelSourceRequest": "リクエストモデル",
-      "pricingModelSourceResponse": "レスポンスモデル",
-      "pricingSave": "課金設定を保存",
-      "pricingSaved": "課金設定を保存しました",
-      "pricingSaveFailed": "課金設定の保存に失敗しました: {{error}}",
-      "pricingLoadFailed": "課金設定の読み込みに失敗しました: {{error}}",
-      "defaultCostMultiplierRequired": "デフォルト倍率は必須です",
-      "defaultCostMultiplierInvalid": "デフォルト倍率の形式が正しくありません"
+    "saveFailedGeneric": "保存に失敗しました。もう一度お試しください",
+    "configDirFooterHint": "パス変更後は保存して適用してください",
+    "groups": {
+      "appearanceAndLanguage": "外観と言語",
+      "appsAndVisibility": "ホームとアプリ",
+      "skills": "Skills",
+      "systemAndWindow": "システムとウィンドウ",
+      "skillsAndStorage": "Skills とディレクトリ",
+      "mcp": "MCP"
     },
-    "saveFailedGeneric": "保存に失敗しました。もう一度お試しください"
+    "skillUpdateCheck": {
+      "title": "Skills の自動更新チェック",
+      "description": "インストール済み Skills のリポジトリ更新をバックグラウンドで定期確認します（オフでも Skills 画面から手動確認できます）",
+      "options": {
+        "off": "オフ",
+        "startup": "起動時のみ",
+        "1h": "1 時間ごと",
+        "3h": "3 時間ごと",
+        "6h": "6 時間ごと",
+        "12h": "12 時間ごと",
+        "24h": "24 時間ごと",
+        "7d": "毎週"
+      }
+    },
+    "mcp": {
+      "autoProbeRemote": {
+        "title": "MCP 画面を開いた時にリモートを自動診断",
+        "description": "MCP 管理画面を開いた際、キャッシュ期限（30 分）を超えた HTTP / SSE リモートサーバーを自動診断します。ローカル STDIO は自動起動しません"
+      },
+      "probeTimeout": {
+        "title": "MCP 診断タイムアウト",
+        "description": "接続テスト 1 回あたりの最大待機時間。起動が遅い npx / uvx サーバー向けに長めへ調整できます",
+        "options": {
+          "10s": "10 秒",
+          "20s": "20 秒（デフォルト）",
+          "30s": "30 秒",
+          "60s": "60 秒",
+          "90s": "90 秒"
+        }
+      }
+    }
   },
   "apps": {
     "claude": "Claude",
@@ -3578,7 +3593,10 @@
     "configHint": "dsh のネイティブ形式：api、baseURL、apiKeyEnv、models（id を持つオブジェクトの配列）。対応プロトコル：openai-completions、openai-responses、anthropic-messages。",
     "profile": "DSH プロファイル",
     "profileHint": "既定は web。デスクトップ版では desktop、カスタム構成では起動時に選択した profile を指定します。プロバイダーと MCP はこのプロファイル、Skills と Prompts は DSH 設定ルートを使用します。",
-    "profileInvalid": "英数字、- と _ のみ使用できます。"
+    "profileInvalid": "英数字、- と _ のみ使用できます。",
+    "profileShortHint": "プロバイダーと MCP で使用（Skills と Prompts は上のルートディレクトリを共有）。",
+    "profileFileHint": "適用先：{{path}}",
+    "autoSavedBadge": "即時保存"
   },
   "projects": {
     "navLabel": "プロジェクト",

@@ -236,13 +236,183 @@ pub async fn get_app_config_dir_override(app: AppHandle) -> Result<Option<String
         .map(|p| p.to_string_lossy().to_string()))
 }
 
-/// 设置 app_config_dir 覆盖配置 (到 Store)
+/// 解析规范路径（即使末尾几级目录尚不存在，也会将已存在的祖先路径 canonicalize，用于准确检测嵌套关系）
+fn normalize_path_for_comparison(path: &std::path::Path) -> std::path::PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent.to_path_buf();
+    }
+    let mut normalized = existing.canonicalize().unwrap_or(existing);
+    for component in tail.into_iter().rev() {
+        normalized.push(component);
+    }
+    normalized
+}
+
+fn copy_tree_skip_existing(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), crate::error::AppError> {
+    std::fs::create_dir_all(target).map_err(|e| crate::error::AppError::io(target, e))?;
+    for entry in std::fs::read_dir(source).map_err(|e| crate::error::AppError::io(source, e))? {
+        let entry = entry.map_err(|e| crate::error::AppError::io(source, e))?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let metadata =
+            std::fs::symlink_metadata(&from).map_err(|e| crate::error::AppError::io(&from, e))?;
+
+        if metadata.is_symlink() {
+            if to.exists() || std::fs::symlink_metadata(&to).is_ok() {
+                continue;
+            }
+            let link =
+                std::fs::read_link(&from).map_err(|e| crate::error::AppError::io(&from, e))?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(link, &to)
+                .map_err(|e| crate::error::AppError::io(&to, e))?;
+            #[cfg(windows)]
+            if from.is_dir() {
+                std::os::windows::fs::symlink_dir(link, &to)
+                    .map_err(|e| crate::error::AppError::io(&to, e))?;
+            } else {
+                std::os::windows::fs::symlink_file(link, &to)
+                    .map_err(|e| crate::error::AppError::io(&to, e))?;
+            }
+        } else if metadata.is_dir() {
+            copy_tree_skip_existing(&from, &to)?;
+        } else if !to.exists() {
+            std::fs::copy(&from, &to).map_err(|e| crate::error::AppError::io(&to, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// 将当前 MSkills 配置目录中的数据（数据库、Skills 目录、本地备份等）安全复制迁移到目标目录。
+/// 原目录文件保留作为安全备份；不会覆盖目标目录中已有的 `mskills.db`。
+fn migrate_app_config_dir_contents(
+    db: &std::sync::Arc<crate::database::Database>,
+    source_dir: &std::path::Path,
+    target_dir: &std::path::Path,
+) -> Result<(), crate::error::AppError> {
+    let norm_source = normalize_path_for_comparison(source_dir);
+    let norm_target = normalize_path_for_comparison(target_dir);
+
+    if norm_source == norm_target {
+        return Ok(());
+    }
+
+    if norm_target.starts_with(&norm_source) || norm_source.starts_with(&norm_target) {
+        return Err(crate::error::AppError::localized(
+            "settings.app_config_dir.nested_path",
+            "目标目录不能与当前配置目录存在父子包含关系",
+            "Target directory cannot be nested inside or contain the current config directory",
+        ));
+    }
+
+    if target_dir.exists() && !target_dir.is_dir() {
+        return Err(crate::error::AppError::localized(
+            "settings.app_config_dir.not_a_directory",
+            "目标路径不是一个有效目录",
+            "Target path is not a directory",
+        ));
+    }
+
+    let target_db_path = target_dir.join("mskills.db");
+    if target_db_path.exists() {
+        return Err(crate::error::AppError::localized(
+            "settings.app_config_dir.target_db_exists",
+            "目标目录已存在 mskills.db，为避免覆盖已有数据已中止迁移。如需直接切换到该目录，请取消勾选「同时迁移数据」。",
+            "Target directory already contains mskills.db. Migration aborted to avoid overwriting existing data; uncheck 'Migrate data' to switch directly.",
+        ));
+    }
+
+    std::fs::create_dir_all(target_dir).map_err(|e| crate::error::AppError::io(target_dir, e))?;
+
+    // 1. 复制数据子目录（跳过 logs 等运行期占用目录）
+    for subdir in ["skills", "backups", "skill-backups"] {
+        let src = source_dir.join(subdir);
+        if src.is_dir() {
+            copy_tree_skip_existing(&src, &target_dir.join(subdir))?;
+        }
+    }
+
+    // 2. 复制可能存在的旧配置文件（不覆盖目标已有文件）
+    for file in ["config.json", "skills.json", "config.json.bak"] {
+        let src = source_dir.join(file);
+        let dst = target_dir.join(file);
+        if src.is_file() && !dst.exists() {
+            std::fs::copy(&src, &dst).map_err(|e| crate::error::AppError::io(&dst, e))?;
+        }
+    }
+
+    // 3. 通过 SQLite 在线备份 API 一致性复制数据库（包含 WAL 已提交数据）
+    db.backup_to_file(&target_db_path)?;
+
+    // 4. 若当前使用 MSkills 目录存储 Skills，刷新指向旧目录的软链接
+    if let Err(err) = crate::services::skill::SkillService::repoint_skill_links_after_dir_migration(
+        db,
+        &source_dir.join("skills"),
+        &target_dir.join("skills"),
+        Some(&target_db_path),
+    ) {
+        log::warn!("迁移配置目录后更新 Skills 软链接出现异常: {err}");
+    }
+
+    log::info!(
+        "已将 MSkills 配置目录数据迁移到 {}（原目录 {} 已保留）",
+        target_dir.display(),
+        source_dir.display()
+    );
+    Ok(())
+}
+
+/// 设置 app_config_dir 覆盖配置 (到 Store)，可选迁移原目录数据
 #[tauri::command]
 pub async fn set_app_config_dir_override(
     app: AppHandle,
+    state: tauri::State<'_, crate::AppState>,
     path: Option<String>,
+    migrate: Option<bool>,
 ) -> Result<bool, String> {
-    crate::app_store::set_app_config_dir_to_store(&app, path.as_deref())?;
+    let trimmed = path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let target_dir = match trimmed.as_deref() {
+        Some(raw) => crate::app_store::resolve_path(raw),
+        None => crate::config::get_home_dir().join(".mskills"),
+    };
+
+    if migrate.unwrap_or(false) {
+        let _sync_guard = crate::services::sync_protocol::sync_mutex().lock().await;
+        let db = state.db.clone();
+        let source_dir = crate::config::get_app_config_dir();
+        let target_for_task = target_dir.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            migrate_app_config_dir_contents(&db, &source_dir, &target_for_task)
+        })
+        .await
+        .map_err(|e| format!("迁移配置目录任务失败: {e}"))?
+        .map_err(|e| e.to_string())?;
+    } else if trimmed.is_some() {
+        if target_dir.exists() && !target_dir.is_dir() {
+            return Err("目标路径不是一个有效目录".to_string());
+        }
+        std::fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("创建目标配置目录失败 ({}): {e}", target_dir.display()))?;
+    }
+
+    crate::app_store::set_app_config_dir_to_store(&app, trimmed.as_deref())?;
     Ok(true)
 }
 
@@ -255,6 +425,116 @@ pub async fn set_auto_launch(enabled: bool) -> Result<bool, String> {
         crate::auto_launch::disable_auto_launch().map_err(|e| format!("禁用开机自启失败: {e}"))?;
     }
     Ok(true)
+}
+
+fn binary_exists_on_path(binary: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(binary);
+        if candidate.is_file() {
+            return true;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let exe = dir.join(format!("{binary}.exe"));
+            if exe.is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn macos_app_bundle_exists(bundle_name: &str) -> bool {
+    let system_app = std::path::PathBuf::from("/Applications").join(bundle_name);
+    if system_app.exists() {
+        return true;
+    }
+    let system_util = std::path::PathBuf::from("/System/Applications/Utilities").join(bundle_name);
+    if system_util.exists() {
+        return true;
+    }
+    if let Some(home) = dirs::home_dir() {
+        if home.join("Applications").join(bundle_name).exists() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn detect_installed_terminals_sync() -> Vec<String> {
+    let checks: &[(&str, &[&str], &[&str])] = &[
+        ("terminal", &["Terminal.app"], &[]),
+        ("iterm2", &["iTerm.app"], &[]),
+        ("alacritty", &["Alacritty.app"], &["alacritty"]),
+        ("kitty", &["kitty.app", "Kitty.app"], &["kitty"]),
+        ("ghostty", &["Ghostty.app"], &["ghostty"]),
+        ("otty", &["Otty.app"], &["otty", "otty-cli"]),
+        ("wezterm", &["WezTerm.app"], &["wezterm"]),
+        ("kaku", &["Kaku.app"], &["kaku"]),
+        ("warp", &["Warp.app"], &[]),
+        ("netcatty", &["Netcatty.app"], &["netcatty"]),
+    ];
+
+    checks
+        .iter()
+        .filter(|(_, bundles, bins)| {
+            bundles.iter().any(|b| macos_app_bundle_exists(b))
+                || bins.iter().any(|bin| binary_exists_on_path(bin))
+        })
+        .map(|(id, _, _)| (*id).to_string())
+        .collect()
+}
+
+#[cfg(target_os = "windows")]
+fn detect_installed_terminals_sync() -> Vec<String> {
+    let mut installed = vec!["cmd".to_string()];
+    if binary_exists_on_path("powershell") || binary_exists_on_path("pwsh") {
+        installed.push("powershell".to_string());
+    }
+    let wt_local_app = std::env::var_os("LOCALAPPDATA")
+        .map(|base| std::path::PathBuf::from(base).join("Microsoft/WindowsApps/wt.exe"))
+        .is_some_and(|p| p.exists());
+    if binary_exists_on_path("wt") || wt_local_app {
+        installed.push("wt".to_string());
+    }
+    let netcatty_local_app = std::env::var_os("LOCALAPPDATA")
+        .map(|base| std::path::PathBuf::from(base).join("Programs/Netcatty/Netcatty.exe"))
+        .is_some_and(|p| p.exists());
+    if binary_exists_on_path("netcatty") || netcatty_local_app {
+        installed.push("netcatty".to_string());
+    }
+    installed
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+fn detect_installed_terminals_sync() -> Vec<String> {
+    let candidates = [
+        "gnome-terminal",
+        "konsole",
+        "xfce4-terminal",
+        "alacritty",
+        "kitty",
+        "ghostty",
+        "netcatty",
+    ];
+    candidates
+        .iter()
+        .filter(|bin| binary_exists_on_path(bin))
+        .map(|id| (*id).to_string())
+        .collect()
+}
+
+/// 检测本机已安装的终端应用 ID 列表（用于设置页标记与排序）
+#[tauri::command]
+pub async fn detect_installed_terminals() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(detect_installed_terminals_sync)
+        .await
+        .map_err(|e| format!("检测已安装终端失败: {e}"))
 }
 
 #[cfg(test)]
@@ -562,6 +842,86 @@ mod tests {
         let merged = merge_settings_for_save(incoming, &existing);
 
         assert!(merged.local_migrations.is_none());
+    }
+
+    #[test]
+    fn migrate_app_config_dir_copies_db_skills_and_backups_and_preserves_source() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let target = root.path().join("target");
+        std::fs::create_dir_all(source.join("skills/demo-skill")).unwrap();
+        std::fs::create_dir_all(source.join("backups")).unwrap();
+        std::fs::create_dir_all(source.join("logs")).unwrap();
+        std::fs::write(source.join("skills/demo-skill/SKILL.md"), "# Demo").unwrap();
+        std::fs::write(source.join("backups/old.db"), b"backup").unwrap();
+        std::fs::write(source.join("logs/mskills.log"), b"log").unwrap();
+
+        let db = std::sync::Arc::new(crate::database::Database::memory().unwrap());
+        db.set_setting("migration_marker", "ok").unwrap();
+
+        super::migrate_app_config_dir_contents(&db, &source, &target).unwrap();
+
+        assert!(target.join("mskills.db").is_file());
+        assert_eq!(
+            std::fs::read_to_string(target.join("skills/demo-skill/SKILL.md")).unwrap(),
+            "# Demo"
+        );
+        assert_eq!(
+            std::fs::read(target.join("backups/old.db")).unwrap(),
+            b"backup"
+        );
+        assert!(!target.join("logs").exists());
+        // Source remains untouched as safety copy
+        assert!(source.join("skills/demo-skill/SKILL.md").is_file());
+
+        let migrated_conn = rusqlite::Connection::open(target.join("mskills.db")).unwrap();
+        let marker: String = migrated_conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'migration_marker'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(marker, "ok");
+    }
+
+    #[test]
+    fn migrate_app_config_dir_rejects_existing_target_db() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let target = root.path().join("target");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("mskills.db"), b"existing").unwrap();
+
+        let db = std::sync::Arc::new(crate::database::Database::memory().unwrap());
+        let err = super::migrate_app_config_dir_contents(&db, &source, &target).unwrap_err();
+        assert!(err.to_string().contains("mskills.db"));
+        assert_eq!(
+            std::fs::read(target.join("mskills.db")).unwrap(),
+            b"existing"
+        );
+    }
+
+    #[test]
+    fn migrate_app_config_dir_rejects_nested_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let nested_target = source.join("child/sub");
+
+        let db = std::sync::Arc::new(crate::database::Database::memory().unwrap());
+        assert!(super::migrate_app_config_dir_contents(&db, &source, &nested_target).is_err());
+        assert!(super::migrate_app_config_dir_contents(&db, &source, root.path()).is_err());
+    }
+
+    #[test]
+    fn detect_installed_terminals_returns_unique_ids() {
+        let detected = super::detect_installed_terminals_sync();
+        let unique: std::collections::HashSet<&String> = detected.iter().collect();
+        assert_eq!(unique.len(), detected.len());
+        #[cfg(target_os = "macos")]
+        assert!(detected.iter().any(|id| id == "terminal"));
     }
 }
 

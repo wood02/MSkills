@@ -882,7 +882,6 @@ mod integration_tests {
     #[tokio::test]
     #[ignore]
     async fn live_s3_connection() {
-        crate::http_client::init(None).ok();
         let creds = test_creds();
         let result = test_connection(&creds).await;
         assert!(result.is_ok(), "Connection failed: {:?}", result.err());
@@ -892,7 +891,6 @@ mod integration_tests {
     #[tokio::test]
     #[ignore]
     async fn live_s3_put_get_head_roundtrip() {
-        crate::http_client::init(None).ok();
         let creds = test_creds();
         let key = "mskills-sync/v2/default/_integration_test.json";
         let data = br#"{"test":true,"ts":12345}"#;

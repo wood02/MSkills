@@ -159,6 +159,16 @@ describe("SettingsPage integration", () => {
     fireEvent.change(dshInput, { target: { value: "  /custom/dsh  " } });
     fireEvent.click(screen.getByText("common.save"));
     await waitFor(() => expect(getSettings().dshConfigDir).toBe("/custom/dsh"));
+
+    const dshProfileInput = screen.getByRole("textbox", {
+      name: "dsh.profile",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "desktop" }));
+    await waitFor(() => expect(getSettings().dshProfile).toBe("desktop"));
+
+    fireEvent.change(dshProfileInput, { target: { value: "custom_p" } });
+    fireEvent.blur(dshProfileInput);
+    await waitFor(() => expect(getSettings().dshProfile).toBe("custom_p"));
   });
 
   it("loads default settings from MSW", async () => {
@@ -167,8 +177,6 @@ describe("SettingsPage integration", () => {
     await waitFor(() =>
       expect(screen.getByText("language:zh")).toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
     const appInput = await screen.findByPlaceholderText(
       "settings.browsePlaceholderApp",
     );
@@ -184,7 +192,7 @@ describe("SettingsPage integration", () => {
     );
 
     fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.data.title"));
+    fireEvent.click(screen.getByText("settings.advanced.backup.title"));
     fireEvent.click(screen.getByText("settings.selectConfigFile"));
     await waitFor(() =>
       expect(screen.getByTestId("selected-file").textContent).toContain(
@@ -207,13 +215,18 @@ describe("SettingsPage integration", () => {
       expect(screen.getByText("language:zh")).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
     const appInput = await screen.findByPlaceholderText(
       "settings.browsePlaceholderApp",
     );
     fireEvent.change(appInput, { target: { value: "/custom/app" } });
     fireEvent.click(screen.getByText("common.save"));
+
+    await screen.findByText("settings.appConfigDirConfirm.title");
+    const migrateCheckbox = screen.getByRole("checkbox") as HTMLInputElement;
+    expect(migrateCheckbox.checked).toBe(true);
+    fireEvent.click(
+      screen.getByText("settings.appConfigDirConfirm.confirmMigrate"),
+    );
 
     await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
     await screen.findByText("settings.restartRequired");
@@ -234,24 +247,24 @@ describe("SettingsPage integration", () => {
       expect(screen.getByText("language:zh")).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
-
-    const browseButtons = screen.getAllByTitle("settings.browseDirectory");
-    const resetButtons = screen.getAllByTitle("settings.resetDefault");
-
     const appInput = (await screen.findByPlaceholderText(
       "settings.browsePlaceholderApp",
     )) as HTMLInputElement;
     expect(appInput.value).toBe("/home/mock/.mskills");
 
-    fireEvent.click(browseButtons[0]);
+    fireEvent.click(screen.getByTitle("settings.browseDirectory"));
     await waitFor(() =>
       expect(appInput.value).toBe("/home/mock/.mskills/picked"),
     );
 
-    fireEvent.click(resetButtons[0]);
+    fireEvent.click(screen.getByTitle("settings.resetDefault"));
     await waitFor(() => expect(appInput.value).toBe("/home/mock/.mskills"));
+
+    fireEvent.click(screen.getByText("settings.tabAdvanced"));
+    fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
+
+    const browseButtons = screen.getAllByTitle("settings.browseDirectory");
+    const resetButtons = screen.getAllByTitle("settings.resetDefault");
 
     const claudeInput = (await screen.findByPlaceholderText(
       "settings.browsePlaceholderClaude",
@@ -259,12 +272,12 @@ describe("SettingsPage integration", () => {
     fireEvent.change(claudeInput, { target: { value: "/custom/claude" } });
     await waitFor(() => expect(claudeInput.value).toBe("/custom/claude"));
 
-    fireEvent.click(browseButtons[1]);
+    fireEvent.click(browseButtons[0]);
     await waitFor(() =>
       expect(claudeInput.value).toBe("/custom/claude/picked"),
     );
 
-    fireEvent.click(resetButtons[1]);
+    fireEvent.click(resetButtons[0]);
     await waitFor(() => expect(claudeInput.value).toBe("/home/mock/.claude"));
   });
 
@@ -275,7 +288,7 @@ describe("SettingsPage integration", () => {
       expect(screen.getByText("language:zh")).toBeInTheDocument(),
     );
     fireEvent.click(screen.getByText("settings.tabAdvanced"));
-    fireEvent.click(screen.getByText("settings.advanced.data.title"));
+    fireEvent.click(screen.getByText("settings.advanced.backup.title"));
 
     server.use(
       http.post("http://tauri.local/save_file_dialog", () =>
