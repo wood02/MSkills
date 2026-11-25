@@ -46,6 +46,13 @@ import { SkillMarkdownPreview } from "@/components/skills/SkillMarkdownPreview";
 import { getMcpTagBadgeClass } from "@/utils/mcpTags";
 import { cn } from "@/lib/utils";
 
+function isMcpAppVisible(app: McpAppId, visibleApps?: VisibleApps): boolean {
+  if (!visibleApps) return true;
+  return app === "claude"
+    ? Boolean(visibleApps.claude || visibleApps["claude-desktop"])
+    : Boolean(visibleApps[app]);
+}
+
 interface McpFormModalProps {
   editingId?: string;
   initialData?: McpServer;
@@ -123,17 +130,28 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
         dsh: initialData.apps.dsh ?? false,
       };
     }
+    const allowedVisibleApps = visibleApps
+      ? MCP_APP_IDS.filter((app) => isMcpAppVisible(app, visibleApps))
+      : null;
+    const activeVisibleSet =
+      allowedVisibleApps && allowedVisibleApps.length > 0
+        ? new Set(allowedVisibleApps)
+        : null;
+    const isDefaultAppEnabled = (app: McpAppId) =>
+      defaultEnabledApps.includes(app) &&
+      (!activeVisibleSet || activeVisibleSet.has(app));
+
     return {
-      claude: defaultEnabledApps.includes("claude"),
-      codex: defaultEnabledApps.includes("codex"),
-      gemini: defaultEnabledApps.includes("gemini"),
-      antigravity: defaultEnabledApps.includes("antigravity"),
-      grokbuild: defaultEnabledApps.includes("grokbuild"),
-      opencode: defaultEnabledApps.includes("opencode"),
-      openclaw: defaultEnabledApps.includes("openclaw"),
-      hermes: defaultEnabledApps.includes("hermes"),
-      mcode: defaultEnabledApps.includes("mcode"),
-      dsh: defaultEnabledApps.includes("dsh"),
+      claude: isDefaultAppEnabled("claude"),
+      codex: isDefaultAppEnabled("codex"),
+      gemini: isDefaultAppEnabled("gemini"),
+      antigravity: isDefaultAppEnabled("antigravity"),
+      grokbuild: isDefaultAppEnabled("grokbuild"),
+      opencode: isDefaultAppEnabled("opencode"),
+      openclaw: defaultEnabledApps.includes("openclaw") && !activeVisibleSet,
+      hermes: isDefaultAppEnabled("hermes"),
+      mcode: isDefaultAppEnabled("mcode"),
+      dsh: isDefaultAppEnabled("dsh"),
     };
   });
 
@@ -202,13 +220,11 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   const visibleAppIds = useMemo<McpAppId[]>(() => {
     if (!visibleApps) return MCP_APP_IDS;
     const filtered = MCP_APP_IDS.filter((app) => {
-      if (enabledApps[app]) return true;
-      return app === "claude"
-        ? visibleApps.claude || visibleApps["claude-desktop"]
-        : Boolean(visibleApps[app]);
+      if (isEditing && initialData?.apps?.[app]) return true;
+      return isMcpAppVisible(app, visibleApps);
     });
     return filtered.length > 0 ? filtered : MCP_APP_IDS;
-  }, [visibleApps, enabledApps]);
+  }, [visibleApps, isEditing, initialData]);
 
   const wizardInitialSpec = useMemo(() => {
     const fallback = initialData?.server;
@@ -225,9 +241,9 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     }
 
     try {
-      const parsed = JSON.parse(formConfig);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as McpServerSpec;
+      const { config } = parseSmartMcpJson(formConfig);
+      if (config && typeof config === "object" && !Array.isArray(config)) {
+        return config as McpServerSpec;
       }
       return fallback;
     } catch {
@@ -437,6 +453,16 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     }
     try {
       const result = parseSmartMcpJson(formConfig);
+      if (
+        result.config &&
+        typeof result.config === "object" &&
+        Object.prototype.hasOwnProperty.call(result.config, "mcpServers")
+      ) {
+        const err = t("mcp.error.singleServerObjectRequired");
+        setConfigError(err);
+        toast.error(err, { duration: 4000 });
+        return null;
+      }
       return result.config as McpServerSpec;
     } catch (e: any) {
       const errorMessage = e?.message || String(e);

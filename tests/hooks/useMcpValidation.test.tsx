@@ -125,11 +125,35 @@ describe("useMcpValidation", () => {
       expect(validateJsonConfig("invalid")).toBe("mcp.error.jsonInvalid");
     });
 
-    it("rejects arrays of servers", () => {
+    it("rejects empty or multi-server mcpServers objects", () => {
       const { validateJsonConfig } = getHookResult();
       expect(validateJsonConfig('{"mcpServers": {}}')).toBe(
         "mcp.error.singleServerObjectRequired",
       );
+      expect(
+        validateJsonConfig(
+          '{"mcpServers": {"a": {"command": "node"}, "b": {"command": "npx"}}}',
+        ),
+      ).toBe("mcp.error.singleServerObjectRequired");
+    });
+
+    it("accepts single-server mcpServers wrapper and validates inner fields", () => {
+      const { validateJsonConfig } = getHookResult();
+      expect(
+        validateJsonConfig(
+          JSON.stringify({
+            mcpServers: {
+              dbx: {
+                command: "npx",
+                args: ["-y", "@dbx-app/mcp-server"],
+              },
+            },
+          }),
+        ),
+      ).toBe("");
+      expect(
+        validateJsonConfig('{"mcpServers": {"dbx": {"type": "stdio"}}}'),
+      ).toBe("mcp.error.commandRequired");
     });
 
     it("requires command for stdio type", () => {

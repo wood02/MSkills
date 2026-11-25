@@ -2216,7 +2216,7 @@
       "jsonInvalid": "JSON 格式错误，请检查",
       "tomlInvalid": "TOML 格式错误，请检查",
       "commandRequired": "请填写命令",
-      "singleServerObjectRequired": "此处只需单个服务器对象，请不要粘贴包含 mcpServers 的整份配置",
+      "singleServerObjectRequired": "此处只需单个服务器配置，若包含 mcpServers 请仅保留一个服务器",
       "saveFailed": "保存失败",
       "deleteFailed": "删除失败"
     },
