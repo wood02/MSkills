@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.0.13 - 2026-11-25
+
+- Antigravity MCP 同步到 T3 Code 隔离实例（`#38`）：
+  - 在系统设置中新增「同步 Antigravity MCP 到 T3 Code」开关（首次安装默认开启）及「立即同步」按钮，支持将 `~/.gemini/config/mcp_config.json` 中的 `mcpServers` 自动镜像写入 `~/.t3/userdata/providers/antigravity/*/config/mcp_config.json`。
+  - 开启开关、日常在 MSkills 中新增/编辑/删除/启用禁用 Antigravity MCP 或执行全局同步时均会自动镜像到 T3 Code 实例目录，同时保留目标文件原有的其他字段与私有权限。
+
 ## v1.0.12 - 2026-11-25
 
 - MCP 新增与配置识别修复（`#36`）：
