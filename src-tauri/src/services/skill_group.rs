@@ -102,10 +102,7 @@ impl SkillGroupPayload {
 }
 
 pub fn normalize_ids(ids: impl IntoIterator<Item = String>) -> Vec<String> {
-    let set: BTreeSet<String> = ids
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .collect();
+    let set: BTreeSet<String> = ids.into_iter().filter(|s| !s.trim().is_empty()).collect();
     set.into_iter().collect()
 }
 
@@ -309,7 +306,8 @@ impl SkillGroupService {
                 .collect();
             let (toggles, dangling) = plan_toggles(&current, &target_ids);
             for missing_id in dangling {
-                if seen_dangling.insert(missing_id.clone()) && !existing.contains(missing_id.as_str())
+                if seen_dangling.insert(missing_id.clone())
+                    && !existing.contains(missing_id.as_str())
                 {
                     warnings.push(format!("skill '{missing_id}' no longer exists, skipped"));
                 }

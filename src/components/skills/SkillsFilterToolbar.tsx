@@ -105,8 +105,7 @@ const APP_ICON_CHIP_CLASSES: Partial<Record<AppId, string>> = {
     "border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:border-rose-400/35 dark:text-rose-300",
   hermes:
     "border-violet-500/30 bg-violet-500/10 text-violet-700 hover:bg-violet-500/15 dark:border-violet-400/35 dark:text-violet-300",
-  dsh:
-    "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 hover:bg-indigo-500/15 dark:border-indigo-400/35 dark:text-indigo-300",
+  dsh: "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 hover:bg-indigo-500/15 dark:border-indigo-400/35 dark:text-indigo-300",
   mcode:
     "border-orange-500/30 bg-orange-500/10 text-orange-700 hover:bg-orange-500/15 dark:border-orange-400/35 dark:text-orange-300",
   pi: "border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-700 hover:bg-fuchsia-500/15 dark:border-fuchsia-400/35 dark:text-fuchsia-300",
@@ -236,7 +235,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
               aria-label={t("skills.filter.triggerAriaLabel")}
               aria-expanded={filterOpen}
               className={cn(
-                "inline-flex h-9 w-[110px] shrink-0 items-center justify-between gap-1.5 rounded-lg border border-border-default bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm transition-colors hover:bg-muted/50 focus-visible:!outline-none focus-visible:border-border-active",
+                "inline-flex h-9 w-auto shrink-0 items-center justify-between gap-1.5 rounded-lg border border-border-default bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm transition-colors hover:bg-muted/50 focus-visible:!outline-none focus-visible:border-border-active",
                 activeFilterCount > 0 &&
                   "border-blue-500/45 bg-blue-500/[0.08] text-blue-700 hover:bg-blue-500/[0.12] dark:border-blue-400/45 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/20",
               )}
@@ -593,11 +592,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
                         )}
                       >
                         <span className="inline-flex min-w-0 flex-1 items-center gap-2">
-                          <RepoAvatar
-                            owner={repoOwner}
-                            name={repo}
-                            size="xs"
-                          />
+                          <RepoAvatar owner={repoOwner} name={repo} size="xs" />
                           <span className="truncate">{repo}</span>
                         </span>
                         <span className="inline-flex shrink-0 items-center gap-1.5">
@@ -632,7 +627,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
         <Select value={sortOrder} onValueChange={onSortOrderChange}>
           <SelectTrigger
             aria-label={t("skills.usage.sort")}
-            className="h-9 w-[138px] shrink-0 gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium focus-visible:!outline-none focus-visible:border-border-active"
+            className="h-9 w-auto max-w-[180px] shrink-0 gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium focus-visible:!outline-none focus-visible:border-border-active"
           >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <ArrowUpDown

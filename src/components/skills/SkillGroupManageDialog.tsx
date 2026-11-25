@@ -350,7 +350,9 @@ export function SkillGroupManageDialog({
                             <Input
                               value={skillFilter}
                               onChange={(e) => setSkillFilter(e.target.value)}
-                              placeholder={t("skills.installedSearchPlaceholder")}
+                              placeholder={t(
+                                "skills.installedSearchPlaceholder",
+                              )}
                               className="h-8 pl-8 text-xs"
                             />
                           </div>

@@ -226,9 +226,7 @@ impl Database {
                     serde_json::to_string(&ids).map_err(|e| AppError::Config(e.to_string()))?
                 }
                 _ => {
-                    return Err(AppError::Config(
-                        "Invalid skill group payload".to_string(),
-                    ));
+                    return Err(AppError::Config("Invalid skill group payload".to_string()));
                 }
             };
             tx.execute(

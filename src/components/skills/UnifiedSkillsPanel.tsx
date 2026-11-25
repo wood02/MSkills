@@ -1,12 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowLeftRight,
-  Sparkles,
-  Search,
-  Download,
-} from "lucide-react";
+import { ArrowLeftRight, Sparkles, Search, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Portal as TooltipPortal } from "@radix-ui/react-tooltip";
 import {

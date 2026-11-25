@@ -8,9 +8,7 @@ use tauri::State;
 
 use crate::app_config::AppType;
 use crate::database::SkillGroup;
-use crate::services::skill_group::{
-    decode_payload, SkillGroupService, GLOBAL_SKILL_GROUP_SCOPE,
-};
+use crate::services::skill_group::{decode_payload, SkillGroupService, GLOBAL_SKILL_GROUP_SCOPE};
 use crate::store::AppState;
 
 #[derive(Debug, Serialize)]

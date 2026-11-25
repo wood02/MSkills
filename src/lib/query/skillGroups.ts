@@ -111,14 +111,8 @@ export const useApplySkillGroupMutation = () => {
 
   return useMutation({
     mutationKey: ["skills", "write"],
-    mutationFn: ({
-      id,
-      app,
-    }: {
-      id: string;
-      app?: AppId;
-      name: string;
-    }) => skillGroupsApi.apply(id, app),
+    mutationFn: ({ id, app }: { id: string; app?: AppId; name: string }) =>
+      skillGroupsApi.apply(id, app),
     onSuccess: async (warnings, { name }) => {
       if (warnings.length > 0) {
         toast.warning(

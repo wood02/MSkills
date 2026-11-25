@@ -93,20 +93,30 @@ export const RepoAvatar = memo(function RepoAvatar({
 
   if (!avatarUrl || imgError) {
     return (
-      <div className={cn(containerClass, className)} aria-hidden={isCompact || undefined}>
+      <div
+        className={cn(containerClass, className)}
+        aria-hidden={isCompact || undefined}
+      >
         <div
           className={fallbackClass}
           data-initials={isCompact ? initials : undefined}
           title={isCompact ? undefined : cleanOwner || name}
         >
-          {isCompact ? null : initials ? initials : <Sparkles className="h-4 w-4" />}
+          {isCompact ? null : initials ? (
+            initials
+          ) : (
+            <Sparkles className="h-4 w-4" />
+          )}
         </div>
       </div>
     );
   }
 
   return (
-    <div className={cn(containerClass, className)} aria-hidden={isCompact || undefined}>
+    <div
+      className={cn(containerClass, className)}
+      aria-hidden={isCompact || undefined}
+    >
       {/* 未完成加载前的平滑骨架占位 */}
       {!loaded && (
         <div
