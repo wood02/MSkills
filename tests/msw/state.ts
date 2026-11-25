@@ -1,10 +1,5 @@
 import type { AppId } from "@/lib/api/types";
-import type {
-  McpServer,
-  SessionMessage,
-  SessionMeta,
-  Settings,
-} from "@/types";
+import type { McpServer, SessionMessage, SessionMeta, Settings } from "@/types";
 import { deepClone } from "@/utils/deepClone";
 
 type McpConfigState = Record<AppId, Record<string, McpServer>>;
@@ -12,7 +7,6 @@ type McpConfigState = Record<AppId, Record<string, McpServer>>;
 let settingsState: Settings = {
   showInTray: true,
   minimizeToTrayOnClose: true,
-  enableClaudePluginIntegration: false,
   claudeConfigDir: "/default/claude",
   codexConfigDir: "/default/codex",
   language: "zh",
@@ -125,7 +119,6 @@ export const resetProviderState = () => {
   settingsState = {
     showInTray: true,
     minimizeToTrayOnClose: true,
-    enableClaudePluginIntegration: false,
     claudeConfigDir: "/default/claude",
     codexConfigDir: "/default/codex",
     language: "zh",

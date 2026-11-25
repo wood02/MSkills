@@ -232,3 +232,19 @@ pub async fn open_app_config_folder(handle: AppHandle) -> Result<bool, String> {
 
     Ok(true)
 }
+
+#[tauri::command]
+pub async fn open_log_folder(handle: AppHandle) -> Result<bool, String> {
+    let log_dir = crate::panic_hook::get_log_dir();
+
+    if !log_dir.exists() {
+        std::fs::create_dir_all(&log_dir).map_err(|e| format!("创建日志目录失败: {e}"))?;
+    }
+
+    handle
+        .opener()
+        .open_path(log_dir.to_string_lossy().to_string(), None::<String>)
+        .map_err(|e| format!("打开日志文件夹失败: {e}"))?;
+
+    Ok(true)
+}

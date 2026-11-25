@@ -26,6 +26,8 @@ pub fn launch_terminal(
         "alacritty" => launch_alacritty(command, cwd),
         #[cfg(unix)]
         "warp" => launch_warp(command, cwd),
+        #[cfg(target_os = "macos")]
+        "netcatty" => launch_netcatty(command, cwd),
         "custom" => launch_custom(command, cwd, custom_config),
         _ => Err(format!("Unsupported terminal target: {target}")),
     }
@@ -343,6 +345,58 @@ fn launch_warp(command: &str, cwd: Option<&str>) -> Result<(), String> {
         Ok(())
     } else {
         Err("Failed to launch Warp.".to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn build_netcatty_open_args(script_path: &str, cwd: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "-a".to_string(),
+        "Netcatty".to_string(),
+        "--args".to_string(),
+    ];
+    if let Some(dir) = cwd.filter(|value| !value.trim().is_empty()) {
+        args.push("--open-terminal-path".to_string());
+        args.push(dir.to_string());
+    }
+    args.push("--open-terminal-shell".to_string());
+    args.push(script_path.to_string());
+    args
+}
+
+#[cfg(target_os = "macos")]
+fn launch_netcatty(command: &str, cwd: Option<&str>) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let mut script_file = tempfile::Builder::new()
+        .prefix("mskills-netcatty-")
+        .suffix(".sh")
+        .disable_cleanup(true)
+        .permissions(std::fs::Permissions::from_mode(0o755))
+        .tempfile_in(std::env::temp_dir())
+        .map_err(|e| format!("Failed to create temporary script file for Netcatty: {e}"))?;
+
+    let escaped_command = command.replace('\'', "'\\''");
+    writeln!(
+        &mut script_file,
+        "#!/usr/bin/env sh\nrm -f -- \"$0\"\nexec \"{shell}\" -l -c '{escaped_command}'\n",
+    )
+    .map_err(|e| format!("Failed to write temporary script file for Netcatty: {e}"))?;
+
+    let script_path = script_file.path().to_string_lossy().to_string();
+    let args = build_netcatty_open_args(&script_path, cwd);
+
+    let status = Command::new("open")
+        .args(args.iter().map(String::as_str))
+        .status()
+        .map_err(|e| format!("Failed to launch Netcatty: {e}"))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Failed to launch Netcatty. Make sure it is installed.".to_string())
     }
 }
 

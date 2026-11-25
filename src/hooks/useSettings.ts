@@ -23,6 +23,8 @@ export interface UseSettingsResult {
   isSaving: boolean;
   isPortable: boolean;
   appConfigDir?: string;
+  appConfigDirChanged?: boolean;
+  currentActiveAppConfigDir?: string;
   resolvedDirs: ResolvedDirectories;
   requiresRestart: boolean;
   updateSettings: (updates: Partial<SettingsFormState>) => void;
@@ -34,7 +36,7 @@ export interface UseSettingsResult {
   resetAppConfigDir: () => Promise<void>;
   saveSettings: (
     overrides?: Partial<SettingsFormState>,
-    options?: { silent?: boolean },
+    options?: { silent?: boolean; migrateAppConfigDir?: boolean },
   ) => Promise<SaveResult | null>;
   autoSaveSettings: (
     updates: Partial<SettingsFormState>,
@@ -80,6 +82,7 @@ export function useSettings(): UseSettingsResult {
     resolvedDirs,
     isLoading: isDirectoryLoading,
     initialAppConfigDir,
+    initialResolvedAppConfigDir,
     updateDirectory,
     updateAppConfigDir,
     browseDirectory,
@@ -190,36 +193,6 @@ export function useSettings(): UseSettingsResult {
           }
         }
 
-        // Claude Code 初次安装确认：开=写入 hasCompletedOnboarding=true；关=删除该字段
-        // 仅在本次更新包含 skipClaudeOnboarding 时触发，避免其它自动保存误触发
-        const nextSkipClaudeOnboarding = updates.skipClaudeOnboarding;
-        if (
-          nextSkipClaudeOnboarding !== undefined &&
-          nextSkipClaudeOnboarding !== (data?.skipClaudeOnboarding ?? false)
-        ) {
-          try {
-            if (nextSkipClaudeOnboarding) {
-              await settingsApi.applyClaudeOnboardingSkip();
-            } else {
-              await settingsApi.clearClaudeOnboardingSkip();
-            }
-          } catch (error) {
-            console.warn(
-              "[useSettings] Failed to sync Claude onboarding skip",
-              error,
-            );
-            toast.error(
-              nextSkipClaudeOnboarding
-                ? t("notifications.skipClaudeOnboardingFailed", {
-                    defaultValue: "跳过 Claude Code 初次安装确认失败",
-                  })
-                : t("notifications.clearClaudeOnboardingSkipFailed", {
-                    defaultValue: "恢复 Claude Code 初次安装确认失败",
-                  }),
-            );
-          }
-        }
-
         // 持久化语言偏好
         try {
           if (typeof window !== "undefined" && updates.language) {
@@ -259,7 +232,7 @@ export function useSettings(): UseSettingsResult {
   const saveSettings = useCallback(
     async (
       overrides?: Partial<SettingsFormState>,
-      options?: { silent?: boolean },
+      options?: { silent?: boolean; migrateAppConfigDir?: boolean },
     ): Promise<SaveResult | null> => {
       const mergedSettings = settings ? { ...settings, ...overrides } : null;
       if (!mergedSettings) return null;
@@ -306,7 +279,14 @@ export function useSettings(): UseSettingsResult {
 
         await saveMutation.mutateAsync(payload);
 
-        await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
+        if (options?.migrateAppConfigDir !== undefined) {
+          await settingsApi.setAppConfigDirOverride(
+            sanitizedAppDir ?? null,
+            options.migrateAppConfigDir,
+          );
+        } else {
+          await settingsApi.setAppConfigDirOverride(sanitizedAppDir ?? null);
+        }
 
         // 只在开机自启状态真正改变时调用系统 API
         if (
@@ -321,33 +301,6 @@ export function useSettings(): UseSettingsResult {
               t("settings.autoLaunchFailed", {
                 defaultValue: "设置开机自启失败",
               }),
-            );
-          }
-        }
-
-        // Claude Code 初次安装确认：开=写入 hasCompletedOnboarding=true；关=删除该字段
-        const prevSkipClaudeOnboarding = data?.skipClaudeOnboarding ?? false;
-        const nextSkipClaudeOnboarding = payload.skipClaudeOnboarding ?? false;
-        if (nextSkipClaudeOnboarding !== prevSkipClaudeOnboarding) {
-          try {
-            if (nextSkipClaudeOnboarding) {
-              await settingsApi.applyClaudeOnboardingSkip();
-            } else {
-              await settingsApi.clearClaudeOnboardingSkip();
-            }
-          } catch (error) {
-            console.warn(
-              "[useSettings] Failed to sync Claude onboarding skip",
-              error,
-            );
-            toast.error(
-              nextSkipClaudeOnboarding
-                ? t("notifications.skipClaudeOnboardingFailed", {
-                    defaultValue: "跳过 Claude Code 初次安装确认失败",
-                  })
-                : t("notifications.clearClaudeOnboardingSkipFailed", {
-                    defaultValue: "恢复 Claude Code 初次安装确认失败",
-                  }),
             );
           }
         }
@@ -432,12 +385,19 @@ export function useSettings(): UseSettingsResult {
     [isFormLoading, isDirectoryLoading, isMetadataLoading],
   );
 
+  const appConfigDirChanged = useMemo(
+    () => sanitizeDir(appConfigDir) !== (initialAppConfigDir ?? undefined),
+    [appConfigDir, initialAppConfigDir],
+  );
+
   return {
     settings,
     isLoading,
     isSaving: saveMutation.isPending,
     isPortable,
     appConfigDir,
+    appConfigDirChanged,
+    currentActiveAppConfigDir: initialResolvedAppConfigDir,
     resolvedDirs,
     requiresRestart,
     updateSettings,

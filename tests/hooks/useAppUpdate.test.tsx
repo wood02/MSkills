@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";
 import { checkForUpdate } from "@/lib/updater";
+import { setSettings } from "../msw/state";
 
 vi.mock("@/lib/updater", () => ({ checkForUpdate: vi.fn() }));
 
@@ -48,4 +49,17 @@ it("exposes check failures and allows retrying", async () => {
   } finally {
     consoleError.mockRestore();
   }
+});
+
+it("skips automatic startup check when autoCheckUpdates is false but still allows manual check", async () => {
+  setSettings({ autoCheckUpdates: false });
+  const { result } = renderHook(() => useUpdate(), { wrapper: UpdateProvider });
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(checkForUpdate).not.toHaveBeenCalled();
+
+  await act(async () => {
+    await result.current.checkUpdate();
+  });
+  expect(checkForUpdate).toHaveBeenCalledOnce();
+  expect(result.current.hasUpdate).toBe(true);
 });

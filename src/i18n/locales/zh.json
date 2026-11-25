@@ -267,8 +267,6 @@
     "appliedToClaudePlugin": "已应用到 Claude 插件",
     "removedFromClaudePlugin": "已从 Claude 插件移除",
     "syncClaudePluginFailed": "同步 Claude 插件失败",
-    "skipClaudeOnboardingFailed": "跳过 Claude Code 初次安装确认失败",
-    "clearClaudeOnboardingSkipFailed": "恢复 Claude Code 初次安装确认失败",
     "updateSuccess": "供应商更新成功",
     "updateFailed": "更新供应商失败：{{error}}",
     "deleteSuccess": "供应商已删除",
@@ -314,18 +312,6 @@
       "message": "故障转移是一项高级功能，启用前请确保您已了解其工作原理。\n\n建议先在故障转移队列中配置好供应商优先级。",
       "confirm": "我已了解，继续启用"
     },
-    "unifyCodexHistory": {
-      "title": "统一 Codex 会话历史",
-      "message": "开启后，官方订阅与第三方将共用同一个会话历史列表。注意：跨供应商继续旧会话时，可能因对方后端无法解密 encrypted_content 推理内容而失败。\n\n可选择同时把现有官方会话历史迁入共享列表（迁移前自动备份到 ~/.mskills/backups，关闭开关时可选择恢复）。",
-      "migrateExisting": "同时迁入现有官方会话历史",
-      "confirm": "我已了解，继续开启"
-    },
-    "unifyCodexHistoryOff": {
-      "title": "关闭统一会话历史",
-      "message": "关闭后，官方订阅与第三方将恢复各自独立的会话历史列表。开启期间产生的会话因无法区分来源，将留在第三方历史中，官方订阅将看不到它们。",
-      "restoreBackup": "把开启时迁入的官方会话还原回官方历史（按备份精确还原）",
-      "confirm": "关闭"
-    },
     "usage": {
       "title": "配置用量查询",
       "message": "用量查询需要配置专用的查询脚本或 API 参数，请确保您已从供应商处获取相关信息。\n\n如不确定如何配置，请先查阅供应商文档。",
@@ -360,15 +346,13 @@
     "advanced": {
       "configDir": {
         "title": "配置文件目录",
-        "description": "管理 Claude、Codex 和 Gemini 的配置存储路径"
+        "description": "管理各 CLI 工具的配置存储路径"
       },
       "proxy": {
         "title": "本地路由",
         "description": "控制路由服务开关、查看状态与端口信息",
         "enableFeature": "在主页面显示本地路由开关",
         "enableFeatureDescription": "开启后，主页面顶部将显示路由和故障转移开关",
-        "enableFailoverToggle": "在主页面显示故障转移开关",
-        "enableFailoverToggleDescription": "开启后，主页面顶部将独立显示故障转移开关",
         "running": "运行中",
         "stopped": "已停止"
       },
@@ -384,21 +368,13 @@
         "title": "成本定价",
         "description": "管理各模型 Token 计费规则"
       },
-      "globalProxy": {
-        "title": "全局出站代理",
-        "description": "配置 MSkills 访问外部 API 时使用的代理"
-      },
-      "data": {
-        "title": "数据管理",
-        "description": "导入和导出本地配置数据"
-      },
       "backup": {
         "title": "备份与恢复",
-        "description": "管理自动备份，查看和恢复数据库快照"
+        "description": "自动快照、手动恢复以及 .sql 文件导入导出"
       },
       "cloudSync": {
         "title": "云同步",
-        "description": "通过 WebDAV 在多设备间同步数据"
+        "description": "通过 WebDAV / S3 同步全局 Skills 包体、MCP、Prompts 与应用设置（不含本地项目与统计日志）"
       },
       "rectifier": {
         "title": "整流器",
@@ -440,6 +416,7 @@
           "trace": "跟踪"
         },
         "levelHint": "日志级别说明：",
+        "openFolder": "打开日志目录",
         "levelDesc": {
           "error": "仅严重错误",
           "warn": "错误 + 警告信息",
@@ -450,14 +427,14 @@
       }
     },
     "language": "界面语言",
-    "languageHint": "切换后立即预览界面语言，保存后永久生效。",
+    "languageHint": "切换后立即生效。",
     "theme": "外观主题",
     "themeHint": "选择应用的外观主题，立即生效。",
     "themeLight": "浅色",
     "themeDark": "深色",
     "themeSystem": "跟随系统",
     "importExport": "SQL 导入导出",
-    "importExportHint": "导入/导出数据库 SQL 备份（仅支持导入由 MSkills 导出的备份），便于备份或迁移。",
+    "importExportHint": "导出或导入数据库中的设置、MCP 与 Prompts（不含硬盘上的 Skills 文件；恢复时不会改动本地 Skills）。",
     "exportConfig": "导出 SQL 备份",
     "selectConfigFile": "选择 SQL 文件",
     "noFileSelected": "尚未选择配置文件。",
@@ -473,7 +450,6 @@
     "selectFileFailed": "请选择有效的 SQL 备份文件",
     "configCorrupted": "SQL 文件可能已损坏或格式不正确",
     "backupId": "备份ID",
-    "dbOnlyScopeHint": "仅恢复数据库配置；本机全局 Skills、项目绑定、规则快照和磁盘文件保持不变。如需全量还原请使用云同步完整快照。",
     "backupManager": {
       "title": "数据库备份",
       "description": "自动备份的数据库快照，可用于恢复到之前的状态",
@@ -507,7 +483,7 @@
     },
     "webdavSync": {
       "title": "WebDAV 云同步",
-      "description": "通过 WebDAV 在多设备间同步数据库和技能配置。",
+      "description": "同步内容包括：全局 Skills 包体（skills.zip）、Skills 分组与仓库、MCP、Prompts 及应用设置；不同步本机项目部署、规则快照与使用统计。",
       "baseUrl": "WebDAV 服务器地址",
       "baseUrlPlaceholder": "https://dav.jianguoyun.com/dav/",
       "username": "WebDAV 账户",
@@ -698,25 +674,33 @@
     "launchOnStartup": "开机自启",
     "launchOnStartupDescription": "随系统启动自动运行 MSkills",
     "silentStartup": "静默启动",
-    "silentStartupDescription": "程序启动时不显示主窗口，仅在系统托盘运行",
+    "silentStartupDescription": "开机自启时不弹出主窗口，仅在系统托盘后台运行（点击托盘图标可随时打开）",
+    "startupPage": {
+      "title": "启动默认页面",
+      "description": "每次启动应用时自动进入的页面，下次启动生效",
+      "options": {
+        "last": "记住上次",
+        "skills": "Skills",
+        "projects": "项目",
+        "mcp": "MCP",
+        "prompts": "Prompts",
+        "sessions": "会话"
+      }
+    },
+    "autoCheckUpdates": {
+      "title": "启动时自动检查更新",
+      "description": "启动应用后在后台检查是否有新版本；关闭后仍可在「关于」中手动检查"
+    },
     "autoLaunchFailed": "设置开机自启失败",
     "minimizeToTray": "关闭时最小化到托盘",
     "minimizeToTrayDescription": "勾选后点击关闭按钮会隐藏到系统托盘，取消则直接退出应用。",
+    "minimizeToTrayBadgeHide": "隐藏到托盘",
+    "minimizeToTrayBadgeQuit": "直接退出",
+    "minimizeToTrayEnabledDescription": "点击窗口关闭按钮时隐藏到系统托盘，应用继续在后台运行（可从托盘图标重新打开或退出）。",
+    "minimizeToTrayDisabledDescription": "点击窗口关闭按钮时直接退出应用，不在后台驻留。",
     "useAppWindowControls": "启用应用级窗口按钮",
     "useAppWindowControlsDescription": "开启后使用应用自建的最小化、最大化/还原、关闭按钮；关闭后沿用系统窗口模式。",
-    "enableClaudePluginIntegration": "应用到 Claude Code 插件",
-    "enableClaudePluginIntegrationDescription": "开启后 VS Code Claude Code 插件的供应商将随本软件切换",
-    "skipClaudeOnboarding": "跳过 Claude Code 初次安装确认",
-    "skipClaudeOnboardingDescription": "开启后跳过 Claude Code 初次安装确认",
     "codexAuth": "Codex 应用增强",
-    "preserveCodexOfficialAuthOnSwitch": "非接管切换时保留官方登录",
-    "preserveCodexOfficialAuthOnSwitchDescription": "控制未开启路由接管时切换第三方供应商是否保留 Codex 官方登录；路由接管期间始终保留",
-    "unifyCodexSessionHistory": "统一 Codex 会话历史",
-    "unifyCodexSessionHistoryDescription": "开启后，官方订阅将以共享的 custom 供应商标识运行，官方与第三方会话出现在同一历史列表中，并可选择把现有官方会话一并迁入（迁移前自动备份）。关闭开关时可按备份恢复迁入的会话。注意：跨供应商继续旧会话时，对方后端可能无法解密会话中的 encrypted_content 推理内容，导致继续失败",
-    "unifyCodexHistoryRestoreCompleted": "已按备份还原官方会话历史（{{files}} 个会话文件、{{rows}} 条索引记录）",
-    "unifyCodexHistoryRestoreFailed": "还原官方会话历史失败，请重试",
-    "unifyCodexHistoryRestoreNothing": "当前 Codex 目录没有可恢复的迁移备份",
-    "unifyCodexHistoryRestoreSkippedToggleOn": "统一会话历史开关已重新开启，已跳过还原",
     "appVisibility": {
       "title": "主页面显示",
       "description": "选择在主页面显示的应用",
@@ -724,24 +708,25 @@
       "codexDesc": "OpenAI Codex CLI",
       "geminiDesc": "Google Gemini CLI",
       "opencodeDesc": "OpenCode CLI",
-      "showProfileSwitcher": "显示预设切换",
-      "showProfileSwitcherDescription": "在主页面顶部显示预设切换入口",
       "openSkillsOnStartup": "启动时打开 Skills",
       "openSkillsOnStartupDescription": "启动软件时自动进入 Skills 页面，下次启动生效",
       "skillsFollowVisibleApps": "Skills 跟随主页面应用选择",
-      "skillsFollowVisibleAppsDescription": "只显示主页面勾选且支持 Skills 的应用，保留技能和启用状态"
+      "skillsFollowVisibleAppsDescription": "只显示主页面勾选且支持 Skills 的应用，保留技能和启用状态",
+      "selectedCount": "已选 {{selected}} / {{total}}",
+      "selectAll": "全选"
     },
     "skillStorage": {
       "title": "Skills 存储位置",
       "description": "选择 MSkills 存放 Skills 主副本的目录",
       "mskills": "MSkills",
       "unified": "~/.agents/skills",
-      "mskillsHint": "技能存储在 ~/.mskills/skills/，由 MSkills 统一管理并同步到各应用。",
+      "mskillsHint": "技能存储在 {{path}}，由 MSkills 统一管理并同步到各应用。",
       "unifiedHint": "技能存储在 ~/.agents/skills/，遵循 Agent Skills 开放标准。兼容的工具（Claude Code、Codex、Gemini CLI 等）可直接发现此目录中的技能。",
       "confirmTitle": "迁移技能存储",
       "confirmMessage": "将移动 {{count}} 个技能到新位置，是否继续？",
       "migrationSuccess": "已成功迁移 {{count}} 个技能",
-      "migrationPartial": "迁移了 {{migrated}} 个技能，{{errors}} 个失败，请查看日志"
+      "migrationPartial": "迁移了 {{migrated}} 个技能，{{errors}} 个失败，请查看日志",
+      "migratesBadge": "切换将迁移"
     },
     "skillSync": {
       "title": "Skills 同步方式",
@@ -762,6 +747,8 @@
       "title": "首选终端",
       "description": "选择点击终端按钮时使用的终端应用",
       "fallbackHint": "如果选择的终端不可用，将自动使用系统默认终端",
+      "installedBadge": "已安装",
+      "notInstalledFallback": "当前所选终端未检测到，启动时将自动回退到系统默认终端",
       "options": {
         "macos": {
           "terminal": "Terminal.app",
@@ -772,12 +759,14 @@
           "otty": "Otty",
           "wezterm": "WezTerm",
           "kaku": "Kaku",
-          "warp": "Warp"
+          "warp": "Warp",
+          "netcatty": "Netcatty"
         },
         "windows": {
           "cmd": "命令提示符",
           "powershell": "PowerShell",
-          "wt": "Windows Terminal"
+          "wt": "Windows Terminal",
+          "netcatty": "Netcatty"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminal",
@@ -785,7 +774,8 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "netcatty": "Netcatty"
         }
       }
     },
@@ -793,6 +783,17 @@
     "configDirectoryDescription": "在 WSL 等环境使用 Claude Code 或 Codex 的时候，可手动指定为 WSL 里的配置目录，供应商数据与主环境保持一致。",
     "appConfigDir": "MSkills 配置目录",
     "appConfigDirDescription": "自定义 MSkills 的配置存储位置（指定到云同步文件夹即可云同步配置）",
+    "appConfigDirConfirm": {
+      "title": "确认修改 MSkills 配置目录",
+      "fromLabel": "当前目录",
+      "toLabel": "目标目录",
+      "migrateCheckbox": "同时将当前目录中的数据迁移到目标目录（推荐）",
+      "migrateHint": "将复制数据库（mskills.db）、Skills 目录和本地备份，并自动更新各应用与项目中的 Skills 软链接；原目录文件会保留作为安全备份。",
+      "switchOnlyHint": "仅切换目录路径，不复制现有文件（适用于切换到已包含 MSkills 数据的目录）。",
+      "restartNote": "修改保存后需要重启应用才能生效。",
+      "confirmMigrate": "迁移并保存",
+      "confirmSwitchOnly": "仅切换目录"
+    },
     "browsePlaceholderApp": "例如：C:\\Users\\Administrator\\.mskills",
     "claudeConfigDir": "Claude Code 配置目录",
     "claudeConfigDirDescription": "覆盖 Claude 配置目录 (settings.json)。真正自定义目录会在目录内存放 Claude MCP 的 .claude.json；默认 ~/.claude 目录仍使用 Claude 默认的 ~/.claude.json。",
@@ -831,6 +832,8 @@
     "browsePlaceholderHermes": "例如：/home/<你的用户名>/.hermes",
     "browsePlaceholderPi": "例如：/home/<你的用户名>/.pi/agent",
     "browseDirectory": "浏览目录",
+    "openDirectory": "在访达/文件管理器中打开目录",
+    "openDirectoryFailed": "打开目录失败：{{error}}",
     "resetDefault": "恢复默认目录（需保存后生效）",
     "checkForUpdates": "检查更新",
     "updateTo": "更新到 v{{version}}",
@@ -903,35 +906,47 @@
     "restartFailed": "应用重启失败，请手动关闭后重新打开。",
     "devModeRestartHint": "开发模式下不支持自动重启，请手动重新启动应用。",
     "saving": "正在保存...",
-    "globalProxy": {
-      "label": "全局代理",
-      "hint": "代理所有请求（API、Skills 下载等）。开启本地路由时，应用的请求也会经过此代理。留空表示直连。",
-      "username": "用户名（可选）",
-      "password": "密码（可选）",
-      "test": "测试连接",
-      "scan": "扫描本地代理",
-      "clear": "清除",
-      "scanFailed": "扫描失败：{{error}}",
-      "saved": "代理设置已保存",
-      "saveFailed": "保存失败：{{error}}",
-      "testSuccess": "连接成功！延迟 {{latency}}ms",
-      "testFailed": "连接失败：{{error}}",
-      "pricingDefaultsTitle": "计费默认配置",
-      "pricingDefaultsDescription": "设置各应用的默认倍率与计费模式来源。",
-      "pricingAppLabel": "应用",
-      "defaultCostMultiplierLabel": "默认倍率",
-      "defaultCostMultiplierHint": "用于成本计算的倍率，支持小数。",
-      "pricingModelSourceLabel": "计费模式",
-      "pricingModelSourceRequest": "请求模型",
-      "pricingModelSourceResponse": "返回模型",
-      "pricingSave": "保存计费配置",
-      "pricingSaved": "计费配置已保存",
-      "pricingSaveFailed": "保存计费配置失败：{{error}}",
-      "pricingLoadFailed": "加载计费配置失败：{{error}}",
-      "defaultCostMultiplierRequired": "默认倍率不能为空",
-      "defaultCostMultiplierInvalid": "默认倍率格式不正确"
+    "saveFailedGeneric": "保存失败，请重试",
+    "configDirFooterHint": "路径修改后需点击保存生效",
+    "groups": {
+      "appearanceAndLanguage": "外观与语言",
+      "appsAndVisibility": "主页面与应用",
+      "skills": "Skills",
+      "systemAndWindow": "系统与窗口",
+      "skillsAndStorage": "Skills 与目录",
+      "mcp": "MCP"
     },
-    "saveFailedGeneric": "保存失败，请重试"
+    "skillUpdateCheck": {
+      "title": "Skills 自动检查更新",
+      "description": "定期在后台检查已安装 Skills 的仓库更新；关闭后仍可在 Skills 页面手动检查",
+      "options": {
+        "off": "关闭",
+        "startup": "仅启动时",
+        "1h": "每小时",
+        "3h": "每 3 小时",
+        "6h": "每 6 小时",
+        "12h": "每 12 小时",
+        "24h": "每 24 小时",
+        "7d": "每周"
+      }
+    },
+    "mcp": {
+      "autoProbeRemote": {
+        "title": "进入 MCP 页自动探测远程服务",
+        "description": "进入 MCP 管理页时，自动静默探测缓存已过期（30 分钟）的 HTTP / SSE 远程服务；本地 STDIO 服务不会自动拉起"
+      },
+      "probeTimeout": {
+        "title": "MCP 探测超时时间",
+        "description": "单次连通性测试等待响应的最长时间，冷启动较慢的 npx / uvx 服务可适当调大",
+        "options": {
+          "10s": "10 秒",
+          "20s": "20 秒（默认）",
+          "30s": "30 秒",
+          "60s": "60 秒",
+          "90s": "90 秒"
+        }
+      }
+    }
   },
   "apps": {
     "claude": "Claude",
@@ -3578,7 +3593,10 @@
     "configHint": "使用 dsh 原生格式：api、baseURL、apiKeyEnv 和 models（包含 id 的对象数组）。协议支持 openai-completions、openai-responses、anthropic-messages。",
     "profile": "DSH 配置档案",
     "profileHint": "默认 web。桌面版填写 desktop，自定义配置填写启动 dsh 时选择的 profile。供应商和 MCP 使用此档案；Skills 和 Prompts 使用 DSH 配置根目录。",
-    "profileInvalid": "只能包含字母、数字、- 和 _。"
+    "profileInvalid": "只能包含字母、数字、- 和 _。",
+    "profileShortHint": "供应商与 MCP 使用此档案；Skills 和 Prompts 共用上方根目录。",
+    "profileFileHint": "生效位置：{{path}}",
+    "autoSavedBadge": "即时保存"
   },
   "projects": {
     "navLabel": "项目",

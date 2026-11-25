@@ -172,9 +172,9 @@ export function BackupListSection({
   return (
     <div className="space-y-4">
       {/* Backup policy settings */}
-      <div className="grid grid-cols-2 gap-4">
-        <div className="space-y-2">
-          <Label className="text-sm">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium">
             {t("settings.backupManager.intervalLabel", {
               defaultValue: "Auto-backup Interval",
             })}
@@ -228,8 +228,8 @@ export function BackupListSection({
           </Select>
         </div>
 
-        <div className="space-y-2">
-          <Label className="text-sm">
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium">
             {t("settings.backupManager.retainLabel", {
               defaultValue: "Backup Retention",
             })}
@@ -257,7 +257,7 @@ export function BackupListSection({
       {/* Backup list */}
       <div>
         <div className="flex items-center justify-between mb-2">
-          <h4 className="text-sm font-medium">
+          <h4 className="text-xs font-semibold text-foreground">
             {t("settings.backupManager.title", {
               defaultValue: "Database Backups",
             })}
@@ -309,7 +309,7 @@ export function BackupListSection({
             {backups.map((backup) => (
               <div
                 key={backup.filename}
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-muted/30 hover:bg-muted/50 transition-colors text-sm"
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/65 bg-muted/35 px-3 py-2 text-sm transition-colors hover:bg-muted/55"
               >
                 <div className="flex-1 min-w-0">
                   {editingFilename === backup.filename ? (

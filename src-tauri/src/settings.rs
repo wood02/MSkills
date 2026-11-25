@@ -386,71 +386,29 @@ pub struct AppSettings {
     pub minimize_to_tray_on_close: bool,
     #[serde(default)]
     pub use_app_window_controls: bool,
-    /// 是否启用 Claude 插件联动
-    #[serde(default)]
-    pub enable_claude_plugin_integration: bool,
-    /// 是否跳过 Claude Code 初次安装确认
-    #[serde(default)]
-    pub skip_claude_onboarding: bool,
     /// 是否开机自启
     #[serde(default)]
     pub launch_on_startup: bool,
     /// 静默启动（程序启动时不显示主窗口，仅托盘运行）
     #[serde(default)]
     pub silent_startup: bool,
-    /// 是否在主页面启用本地代理功能（默认关闭）
-    #[serde(default)]
-    pub enable_local_proxy: bool,
-    /// User has confirmed the local proxy first-run notice
+    /// 启动时默认打开的页面（"last" | "skills" | "projects" | "mcp" | "prompts" | "sessions"）
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proxy_confirmed: Option<bool>,
-    /// User has confirmed the usage query first-run notice
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage_confirmed: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage_dashboard_refresh_interval_ms: Option<u32>,
-    /// 会话用量自动扫描开关（默认开启=自动模式）。关闭后停止后台定时扫描
-    /// 各客户端会话日志，仅在用户点击"立即同步"时手动扫描；只管扫描时机，
-    /// 代理接管记账与启动费用回填（不读会话文件）不受此开关影响。
-    #[serde(default = "default_session_auto_sync_enabled")]
-    pub session_auto_sync_enabled: bool,
-    /// Whether to show the failover toggle independently on the main page
-    #[serde(default)]
-    pub enable_failover_toggle: bool,
-    /// Whether to show the project profile switcher on the main page header
-    #[serde(default = "default_show_profile_switcher")]
-    pub show_profile_switcher: bool,
+    pub startup_page: Option<String>,
+    /// 启动时自动检查应用更新（默认开启）
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     #[serde(default)]
     pub open_skills_on_startup: bool,
     #[serde(default)]
     pub skills_follow_visible_apps: bool,
-    /// Keep Codex ChatGPT login material in auth.json when switching to third-party providers.
-    /// Opt-in: defaults to false so third-party switches cleanly overwrite auth.json.
-    #[serde(default)]
-    pub preserve_codex_official_auth_on_switch: bool,
-    /// Run official Codex providers under the shared "custom" model_provider id
-    /// so official sessions share one resume-history bucket with third-party
-    /// providers. Opt-in: defaults to false.
-    #[serde(default)]
-    pub unify_codex_session_history: bool,
-    /// User opted in (via the enable dialog checkbox) to migrate existing
-    /// official sessions ("openai" bucket) into the shared bucket. Persisted so
-    /// a failed migration retries at startup; cleared when the toggle turns off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unify_codex_migrate_existing: Option<bool>,
     /// Mirror Antigravity MCP servers (`mcp_config.json`) to T3 Code's isolated
     /// Antigravity provider instances (`~/.t3/userdata/providers/antigravity/*/config/`).
     #[serde(default = "default_sync_antigravity_mcp_to_t3")]
     pub sync_antigravity_mcp_to_t3: bool,
-    /// User has confirmed the failover toggle first-run notice
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failover_confirmed: Option<bool>,
     /// User has confirmed the first-run welcome notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run_notice_confirmed: Option<bool>,
-    /// User has confirmed the common config first-run notice
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub common_config_confirmed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
 
@@ -480,32 +438,6 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
 
-    // ===== 当前供应商 ID（设备级）=====
-    /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_claude: Option<String>,
-    /// 当前 Claude Desktop 供应商 ID（本地存储，优先于数据库 is_current）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_claude_desktop: Option<String>,
-    /// 当前 Codex 供应商 ID（本地存储，优先于数据库 is_current）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_codex: Option<String>,
-    /// 当前 Gemini 供应商 ID（本地存储，优先于数据库 is_current）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_gemini: Option<String>,
-    /// 当前 Grok Build 供应商 ID（本地存储，优先于数据库 is_current）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_grokbuild: Option<String>,
-    /// 当前 OpenCode 供应商 ID（本地存储，对 OpenCode 可能无意义，但保持结构一致）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_opencode: Option<String>,
-    /// 当前 OpenClaw 供应商 ID（本地存储，对 OpenClaw 可能无意义，但保持结构一致）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_openclaw: Option<String>,
-    /// 当前 Hermes 供应商 ID（本地存储，保持结构一致）
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_provider_hermes: Option<String>,
-
     // ===== Skill 同步设置 =====
     /// Skill 同步方式：auto（默认，优先 symlink）、symlink、copy
     #[serde(default)]
@@ -516,6 +448,17 @@ pub struct AppSettings {
     /// Skills 调用量/Token 周统计口径：rolling_7d（近 7 天，默认）或 calendar_week（本周）
     #[serde(default)]
     pub skill_usage_week_mode: SkillUsageWeekMode,
+    /// Skills 自动检查更新频率："off" | "startup" | "6h"（默认）| "24h"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_update_check_interval: Option<String>,
+
+    // ===== MCP 设置 =====
+    /// 进入 MCP 页面时是否自动静默探测超过 TTL 的远程 HTTP/SSE 服务（默认开启）
+    #[serde(default = "default_true")]
+    pub mcp_auto_probe_remote: bool,
+    /// MCP 探测超时时间（秒），留空使用默认值（STDIO 20s / HTTP 15s）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_probe_timeout_secs: Option<u64>,
 
     // ===== WebDAV 同步设置 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -560,14 +503,6 @@ fn default_minimize_to_tray_on_close() -> bool {
     true
 }
 
-fn default_show_profile_switcher() -> bool {
-    true
-}
-
-fn default_session_auto_sync_enabled() -> bool {
-    true
-}
-
 fn default_sync_antigravity_mcp_to_t3() -> bool {
     true
 }
@@ -578,26 +513,14 @@ impl Default for AppSettings {
             show_in_tray: true,
             minimize_to_tray_on_close: true,
             use_app_window_controls: false,
-            enable_claude_plugin_integration: false,
-            skip_claude_onboarding: false,
             launch_on_startup: false,
             silent_startup: false,
-            enable_local_proxy: false,
-            proxy_confirmed: None,
-            usage_confirmed: None,
-            usage_dashboard_refresh_interval_ms: None,
-            session_auto_sync_enabled: true,
-            enable_failover_toggle: false,
-            show_profile_switcher: true,
+            startup_page: None,
+            auto_check_updates: true,
             open_skills_on_startup: false,
             skills_follow_visible_apps: false,
-            preserve_codex_official_auth_on_switch: false,
-            unify_codex_session_history: false,
-            unify_codex_migrate_existing: None,
             sync_antigravity_mcp_to_t3: true,
-            failover_confirmed: None,
             first_run_notice_confirmed: None,
-            common_config_confirmed: None,
             language: None,
             visible_apps: None,
             claude_config_dir: None,
@@ -610,17 +533,12 @@ impl Default for AppSettings {
             hermes_config_dir: None,
             pi_config_dir: None,
             dsh_config_dir: None,
-            current_provider_claude: None,
-            current_provider_claude_desktop: None,
-            current_provider_codex: None,
-            current_provider_gemini: None,
-            current_provider_grokbuild: None,
-            current_provider_opencode: None,
-            current_provider_openclaw: None,
-            current_provider_hermes: None,
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
             skill_usage_week_mode: SkillUsageWeekMode::default(),
+            skill_update_check_interval: None,
+            mcp_auto_probe_remote: true,
+            mcp_probe_timeout_secs: None,
             webdav_sync: None,
             s3_sync: None,
             webdav_backup: None,
@@ -983,48 +901,6 @@ pub fn get_dsh_override_dir() -> Option<PathBuf> {
         .map(|path| resolve_override_path(path))
 }
 
-// ===== 当前供应商管理函数 =====
-
-/// 获取指定应用类型的当前供应商 ID（从本地 settings 读取）
-///
-/// 这是设备级别的设置，不随数据库同步。
-/// 如果本地没有设置，调用者应该 fallback 到数据库的 `is_current` 字段。
-#[allow(dead_code)]
-pub fn get_current_provider(app_type: &AppType) -> Option<String> {
-    let settings = settings_store().read().ok()?;
-    match app_type {
-        AppType::Claude => settings.current_provider_claude.clone(),
-        AppType::ClaudeDesktop => settings.current_provider_claude_desktop.clone(),
-        AppType::Codex => settings.current_provider_codex.clone(),
-        AppType::Gemini => settings.current_provider_gemini.clone(),
-        AppType::GrokBuild => settings.current_provider_grokbuild.clone(),
-        AppType::OpenCode => settings.current_provider_opencode.clone(),
-        AppType::OpenClaw => settings.current_provider_openclaw.clone(),
-        AppType::Hermes => settings.current_provider_hermes.clone(),
-        AppType::Pi | AppType::Mcode | AppType::Dsh | AppType::Antigravity => None,
-    }
-}
-
-/// 设置指定应用类型的当前供应商 ID（保存到本地 settings）
-///
-/// 这是设备级别的设置，不随数据库同步。
-/// 传入 `None` 会清除当前供应商设置。
-#[allow(dead_code)]
-pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), AppError> {
-    let id_owned = id.map(|s| s.to_string());
-    mutate_settings(|settings| match app_type {
-        AppType::Claude => settings.current_provider_claude = id_owned.clone(),
-        AppType::ClaudeDesktop => settings.current_provider_claude_desktop = id_owned.clone(),
-        AppType::Codex => settings.current_provider_codex = id_owned.clone(),
-        AppType::Gemini => settings.current_provider_gemini = id_owned.clone(),
-        AppType::GrokBuild => settings.current_provider_grokbuild = id_owned.clone(),
-        AppType::OpenCode => settings.current_provider_opencode = id_owned.clone(),
-        AppType::OpenClaw => settings.current_provider_openclaw = id_owned.clone(),
-        AppType::Hermes => settings.current_provider_hermes = id_owned.clone(),
-        AppType::Pi | AppType::Mcode | AppType::Dsh | AppType::Antigravity => {}
-    })
-}
-
 /// 日志配置
 ///
 /// 存储在 settings 表的 log_config 字段中（JSON 格式）
@@ -1145,6 +1021,18 @@ pub fn get_preferred_terminal() -> Option<String> {
         })
         .preferred_terminal
         .clone()
+}
+
+/// 获取 MCP 探测超时时间（秒），限制在 5..=120 范围内
+pub fn get_mcp_probe_timeout_secs() -> Option<u64> {
+    settings_store()
+        .read()
+        .unwrap_or_else(|e| {
+            log::warn!("设置锁已毒化，使用恢复值: {e}");
+            e.into_inner()
+        })
+        .mcp_probe_timeout_secs
+        .map(|secs| secs.clamp(5, 120))
 }
 
 // ===== WebDAV 同步设置管理函数 =====
@@ -1389,5 +1277,23 @@ mod tests {
         let parsed: LogConfig = serde_json::from_str(&json).unwrap();
         assert!(parsed.enabled);
         assert_eq!(parsed.level, "debug");
+    }
+
+    #[test]
+    fn skill_update_and_mcp_probe_settings_default_and_round_trip() {
+        let default_parsed: super::AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(default_parsed.mcp_auto_probe_remote);
+        assert_eq!(default_parsed.mcp_probe_timeout_secs, None);
+        assert_eq!(default_parsed.skill_update_check_interval, None);
+
+        let custom: super::AppSettings = serde_json::from_value(serde_json::json!({
+            "skillUpdateCheckInterval": "24h",
+            "mcpAutoProbeRemote": false,
+            "mcpProbeTimeoutSecs": 60
+        }))
+        .unwrap();
+        assert_eq!(custom.skill_update_check_interval.as_deref(), Some("24h"));
+        assert!(!custom.mcp_auto_probe_remote);
+        assert_eq!(custom.mcp_probe_timeout_secs, Some(60));
     }
 }

@@ -2127,6 +2127,141 @@ impl SkillService {
         Ok(result)
     }
 
+    /// 迁移 MSkills 配置目录后，将仍指向旧 `skills/` 的应用级与项目级软链接重定向到新目录。
+    pub(crate) fn repoint_skill_links_after_dir_migration(
+        db: &Arc<Database>,
+        old_skills_dir: &Path,
+        new_skills_dir: &Path,
+        target_db_path: Option<&Path>,
+    ) -> Result<()> {
+        let _state_guard = skill_state_write_guard();
+        if crate::settings::get_skill_storage_location() != SkillStorageLocation::MSkills {
+            return Ok(());
+        }
+        if !new_skills_dir.is_dir() || Self::paths_alias(old_skills_dir, new_skills_dir) {
+            return Ok(());
+        }
+
+        // 1. 重定向各应用目录中指向旧 SSOT 的软链接
+        if let Ok(skills) = db.get_all_installed_skills() {
+            for skill in skills.values() {
+                let Ok(directory) = Self::require_valid_directory(&skill.directory) else {
+                    continue;
+                };
+                let old_target = old_skills_dir.join(&directory);
+                let new_target = new_skills_dir.join(&directory);
+                if !new_target.is_dir() {
+                    continue;
+                }
+
+                for app in AppType::all() {
+                    if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop) {
+                        continue;
+                    }
+                    let Ok(app_dir) = Self::get_app_skills_dir(&app) else {
+                        continue;
+                    };
+                    let dest = app_dir.join(&directory);
+                    let Ok(link) = fs::read_link(&dest) else {
+                        continue;
+                    };
+                    let resolved = if link.is_absolute() {
+                        link.clone()
+                    } else {
+                        dest.parent()
+                            .map(|p| p.join(&link))
+                            .unwrap_or_else(|| link.clone())
+                    };
+                    if !Self::paths_alias(&resolved, &old_target) {
+                        continue;
+                    }
+                    if crate::services::project::fs_safety::remove_path_any(&dest).is_ok() {
+                        if let Err(err) = crate::services::project::fs_safety::create_dir_symlink(
+                            &new_target,
+                            &dest,
+                        ) {
+                            log::warn!(
+                                "更新应用 {:?} 的 Skill {} 软链失败，尝试回滚: {err}",
+                                app,
+                                directory
+                            );
+                            let _ = crate::services::project::fs_safety::create_dir_symlink(
+                                &link, &dest,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 重定向项目级受管软链接，并同步更新当前库与目标库中的 managed_link_target
+        let mut updated_deployments: Vec<(String, String, i64)> = Vec::new();
+        if let Ok(deployments) = db.list_all_project_deployments() {
+            let now = Utc::now().timestamp();
+            for mut dep in deployments {
+                if dep.detached_at.is_some() || dep.mode != "symlink" {
+                    continue;
+                }
+                let expected_old = old_skills_dir.join(&dep.directory);
+                let points_old = dep
+                    .managed_link_target
+                    .as_deref()
+                    .is_some_and(|t| Self::paths_alias(Path::new(t), &expected_old));
+                if !points_old {
+                    continue;
+                }
+                let new_target = new_skills_dir.join(&dep.directory);
+                if !new_target.is_dir() {
+                    continue;
+                }
+                if let Ok(Some(project)) = db.get_project(&dep.project_id) {
+                    let target_rel = if dep.target == "claude" {
+                        ".claude/skills"
+                    } else {
+                        ".agents/skills"
+                    };
+                    let link_path = Path::new(&project.root_path)
+                        .join(target_rel)
+                        .join(&dep.directory);
+                    if crate::services::project::fs_safety::is_symlink(&link_path) {
+                        if crate::services::project::fs_safety::remove_path_any(&link_path).is_ok()
+                            && crate::services::project::fs_safety::create_dir_symlink(
+                                &new_target,
+                                &link_path,
+                            )
+                            .is_ok()
+                        {
+                            let new_target_str = new_target.to_string_lossy().to_string();
+                            dep.managed_link_target = Some(new_target_str.clone());
+                            dep.updated_at = now;
+                            let _ = db.save_project_deployment(&dep);
+                            updated_deployments.push((dep.id, new_target_str, now));
+                        } else {
+                            log::warn!(
+                                "更新项目 {} 的 Skill {} 软链失败",
+                                project.name,
+                                dep.directory
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        if let (Some(target_db), false) = (target_db_path, updated_deployments.is_empty()) {
+            if let Ok(conn) = rusqlite::Connection::open(target_db) {
+                for (id, managed_link_target, updated_at) in updated_deployments {
+                    let _ = conn.execute(
+                        "UPDATE project_skill_deployments SET managed_link_target = ?1, updated_at = ?2 WHERE id = ?3",
+                        rusqlite::params![managed_link_target, updated_at, id],
+                    );
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn list_backups() -> Result<Vec<SkillBackupEntry>> {
         let backup_dir = Self::get_backup_dir()?;
         let mut entries = Vec::new();

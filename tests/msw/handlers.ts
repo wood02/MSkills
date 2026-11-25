@@ -129,6 +129,11 @@ export const handlers = [
 
   // Settings APIs
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/open_app_config_folder`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/open_log_folder`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/detect_installed_terminals`, () =>
+    success(["terminal", "iterm2", "ghostty"]),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_settings`, () => success(getSettings())),
   http.post(`${TAURI_ENDPOINT}/save_settings`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Settings }>(request);
@@ -145,12 +150,6 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/get_app_config_dir_override`, () =>
     success(getAppConfigDirOverride()),
-  ),
-  http.post(`${TAURI_ENDPOINT}/apply_claude_onboarding_skip`, () =>
-    success(true),
-  ),
-  http.post(`${TAURI_ENDPOINT}/clear_claude_onboarding_skip`, () =>
-    success(true),
   ),
   http.post(`${TAURI_ENDPOINT}/get_config_dir`, async ({ request }) => {
     const { app, useDefault } = await withJson<{

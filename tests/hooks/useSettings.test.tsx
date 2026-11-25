@@ -6,8 +6,6 @@ import type { Settings } from "@/types";
 const mutateAsyncMock = vi.fn();
 const useSettingsQueryMock = vi.fn();
 const setAppConfigDirOverrideMock = vi.fn();
-const applyClaudeOnboardingSkipMock = vi.fn();
-const clearClaudeOnboardingSkipMock = vi.fn();
 const updateTrayMenuMock = vi.fn();
 const invalidateQueriesMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -61,10 +59,6 @@ vi.mock("@/lib/api", () => ({
   settingsApi: {
     setAppConfigDirOverride: (...args: unknown[]) =>
       setAppConfigDirOverrideMock(...args),
-    applyClaudeOnboardingSkip: (...args: unknown[]) =>
-      applyClaudeOnboardingSkipMock(...args),
-    clearClaudeOnboardingSkip: (...args: unknown[]) =>
-      clearClaudeOnboardingSkipMock(...args),
     updateTrayMenu: (...args: unknown[]) => updateTrayMenuMock(...args),
   },
 }));
@@ -73,7 +67,6 @@ const createSettingsFormMock = (overrides: Record<string, unknown> = {}) => ({
   settings: {
     showInTray: true,
     minimizeToTrayOnClose: true,
-    skipClaudeOnboarding: true,
     claudeConfigDir: "/claude",
     codexConfigDir: "/codex",
     geminiConfigDir: "/gemini",
@@ -131,8 +124,6 @@ describe("useSettings hook", () => {
     mutateAsyncMock.mockReset();
     useSettingsQueryMock.mockReset();
     setAppConfigDirOverrideMock.mockReset();
-    applyClaudeOnboardingSkipMock.mockReset();
-    clearClaudeOnboardingSkipMock.mockReset();
     updateTrayMenuMock.mockReset();
     invalidateQueriesMock.mockReset();
     toastErrorMock.mockReset();
@@ -142,7 +133,6 @@ describe("useSettings hook", () => {
     serverSettings = {
       showInTray: true,
       minimizeToTrayOnClose: true,
-      skipClaudeOnboarding: true,
       claudeConfigDir: "/server/claude",
       codexConfigDir: "/server/codex",
       geminiConfigDir: "/server/gemini",
@@ -169,66 +159,7 @@ describe("useSettings hook", () => {
 
     mutateAsyncMock.mockResolvedValue(true);
     setAppConfigDirOverrideMock.mockResolvedValue(true);
-    applyClaudeOnboardingSkipMock.mockResolvedValue(true);
-    clearClaudeOnboardingSkipMock.mockResolvedValue(true);
     updateTrayMenuMock.mockResolvedValue(true);
-  });
-
-  it("auto-saves and applies Claude onboarding skip when toggled on", async () => {
-    serverSettings = {
-      ...serverSettings,
-      skipClaudeOnboarding: false,
-    };
-    useSettingsQueryMock.mockReturnValue({
-      data: serverSettings,
-      isLoading: false,
-    });
-
-    settingsFormMock = createSettingsFormMock({
-      settings: {
-        ...serverSettings,
-        language: "zh",
-        skipClaudeOnboarding: false,
-      },
-    });
-
-    const { result } = renderHook(() => useSettings());
-
-    await act(async () => {
-      await result.current.autoSaveSettings({ skipClaudeOnboarding: true });
-    });
-
-    expect(applyClaudeOnboardingSkipMock).toHaveBeenCalledTimes(1);
-    expect(updateTrayMenuMock).toHaveBeenCalledTimes(1);
-    expect(toastErrorMock).not.toHaveBeenCalled();
-  });
-
-  it("auto-saves and clears Claude onboarding skip when toggled off", async () => {
-    serverSettings = {
-      ...serverSettings,
-      skipClaudeOnboarding: true,
-    };
-    useSettingsQueryMock.mockReturnValue({
-      data: serverSettings,
-      isLoading: false,
-    });
-
-    settingsFormMock = createSettingsFormMock({
-      settings: {
-        ...serverSettings,
-        language: "zh",
-        skipClaudeOnboarding: true,
-      },
-    });
-
-    const { result } = renderHook(() => useSettings());
-
-    await act(async () => {
-      await result.current.autoSaveSettings({ skipClaudeOnboarding: false });
-    });
-
-    expect(clearClaudeOnboardingSkipMock).toHaveBeenCalledTimes(1);
-    expect(toastErrorMock).not.toHaveBeenCalled();
   });
 
   it("saves settings and flags restart when app config directory changes", async () => {
@@ -438,5 +369,25 @@ describe("useSettings hook", () => {
 
     expect(setAppConfigDirOverrideMock).not.toHaveBeenCalled();
     expect(metadataMock.setRequiresRestart).not.toHaveBeenCalledWith(true);
+  });
+
+  it("forwards migrateAppConfigDir option to setAppConfigDirOverride", async () => {
+    directorySettingsMock = createDirectorySettingsMock({
+      appConfigDir: "/migrated/app",
+      initialAppConfigDir: undefined,
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, {
+        migrateAppConfigDir: true,
+      });
+    });
+
+    expect(setAppConfigDirOverrideMock).toHaveBeenCalledWith(
+      "/migrated/app",
+      true,
+    );
   });
 });

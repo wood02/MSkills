@@ -18,10 +18,20 @@ use tokio::sync::watch;
 
 use crate::commands::misc::effective_path_os;
 use crate::error::AppError;
-use crate::http_client::{get_current_proxy_url, mask_url};
 
-const STDIO_TIMEOUT_SECS: u64 = 20;
-const HTTP_TIMEOUT_SECS: u64 = 15;
+fn mask_url(url: &str) -> String {
+    if let Ok(parsed) = url::Url::parse(url) {
+        let host = parsed.host_str().unwrap_or("?");
+        match parsed.port() {
+            Some(port) => format!("{}://{}:{}", parsed.scheme(), host, port),
+            None => format!("{}://{}", parsed.scheme(), host),
+        }
+    } else {
+        url.to_string()
+    }
+}
+
+const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 20;
 const MAX_ERROR_DETAIL_BYTES: usize = 2048;
 const MAX_TOOL_PAGES: usize = 5;
 const MAX_TOOLS_COLLECTED: usize = 200;
@@ -286,7 +296,9 @@ fn detect_transport(spec: &Value) -> Result<McpTransportKind, AppError> {
 
 /// 测试给定的 MCP Server 配置规范（无需先落库）。
 pub async fn probe_spec(spec: &Value, test_id: Option<&str>) -> Result<McpTestResult, AppError> {
-    probe_spec_with_timeouts(spec, test_id, STDIO_TIMEOUT_SECS, HTTP_TIMEOUT_SECS).await
+    let timeout =
+        crate::settings::get_mcp_probe_timeout_secs().unwrap_or(DEFAULT_PROBE_TIMEOUT_SECS);
+    probe_spec_with_timeouts(spec, test_id, timeout, timeout).await
 }
 
 pub(crate) async fn probe_spec_with_timeouts(
@@ -926,10 +938,6 @@ fn build_probe_http_client(
 
     if is_loopback_url(target_url) {
         builder = builder.no_proxy();
-    } else if let Some(proxy_url) = get_current_proxy_url() {
-        let proxy = reqwest::Proxy::all(&proxy_url)
-            .map_err(|e| AppError::McpValidation(format!("代理配置无效: {e}")))?;
-        builder = builder.proxy(proxy);
     }
 
     builder
@@ -1307,7 +1315,7 @@ async fn probe_sse(
                 None,
                 format!("SSE 连接失败: {e}"),
                 Some(e.to_string()),
-                Some("请检查 URL 与全局代理设置。".to_string()),
+                Some("请检查 URL 与网络连接。".to_string()),
             )
         })?;
 

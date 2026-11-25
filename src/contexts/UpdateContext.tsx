@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import type { UpdateInfo } from "../lib/updater";
 import { checkForUpdate } from "../lib/updater";
+import { settingsApi } from "../lib/api";
 import { extractErrorMessage } from "../utils/errorUtils";
 
 interface UpdateContextValue {
@@ -116,14 +117,28 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem(LEGACY_DISMISSED_KEY);
   }, []);
 
-  // 应用启动时自动检查更新
+  // 应用启动时自动检查更新（受 settings.autoCheckUpdates 控制，默认开启）
   useEffect(() => {
+    let cancelled = false;
     // 延迟1秒后检查，避免影响启动体验
-    const timer = setTimeout(() => {
-      checkUpdate().catch(console.error);
+    const timer = setTimeout(async () => {
+      try {
+        const settings = await settingsApi.get();
+        if (cancelled || settings?.autoCheckUpdates === false) {
+          return;
+        }
+      } catch {
+        // 读取设置失败时按默认开启处理
+      }
+      if (!cancelled) {
+        checkUpdate().catch(console.error);
+      }
     }, 1000);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [checkUpdate]);
 
   const value: UpdateContextValue = {

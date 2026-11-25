@@ -3,7 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import "@testing-library/jest-dom";
 import { createContext, useContext, type ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { server } from "../msw/server";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -26,6 +28,8 @@ interface SettingsMock {
   isSaving: boolean;
   isPortable: boolean;
   appConfigDir?: string;
+  appConfigDirChanged?: boolean;
+  currentActiveAppConfigDir?: string;
   resolvedDirs: Record<string, string>;
   requiresRestart: boolean;
   updateSettings: ReturnType<typeof vi.fn>;
@@ -46,7 +50,6 @@ const createSettingsMock = (overrides: Partial<SettingsMock> = {}) => {
     settings: {
       showInTray: true,
       minimizeToTrayOnClose: true,
-      enableClaudePluginIntegration: false,
       language: "zh",
       claudeConfigDir: "/claude",
       codexConfigDir: "/codex",
@@ -193,9 +196,6 @@ vi.mock("@/components/settings/DirectorySettings", () => ({
     onBrowseDirectory,
     onResetDirectory,
     onDirectoryChange,
-    onBrowseAppConfig,
-    onResetAppConfig,
-    onAppConfigChange,
   }: any) => (
     <div>
       <button onClick={() => onBrowseDirectory("claude")}>
@@ -206,11 +206,6 @@ vi.mock("@/components/settings/DirectorySettings", () => ({
       </button>
       <button onClick={() => onDirectoryChange("codex", "/new/path")}>
         change-directory
-      </button>
-      <button onClick={() => onBrowseAppConfig()}>browse-app-config</button>
-      <button onClick={() => onResetAppConfig()}>reset-app-config</button>
-      <button onClick={() => onAppConfigChange("/app/new")}>
-        change-app-config
       </button>
     </div>
   ),
@@ -343,7 +338,7 @@ describe("SettingsPage Component", () => {
     fireEvent.click(screen.getByText("settings.tabAdvanced"));
     fireEvent.click(screen.getByText("settings.advanced.cloudSync.title"));
     expect(screen.getByText("webdav-sync-section:none")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("settings.advanced.data.title"));
+    fireEvent.click(screen.getByText("settings.advanced.backup.title"));
 
     // 有文件时，点击导入按钮执行 importConfig
     fireEvent.click(screen.getByRole("button", { name: /settings\.import/ }));
@@ -395,8 +390,9 @@ describe("SettingsPage Component", () => {
 
     renderSettingsPage({ onOpenChange });
 
-    // 保存按钮在 advanced tab 中
+    // 保存按钮在 advanced tab 的目录配置折叠项中
     fireEvent.click(screen.getByText("settings.tabAdvanced"));
+    fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
     fireEvent.click(screen.getByRole("button", { name: /common\.save/ }));
 
     await waitFor(() => {
@@ -452,8 +448,20 @@ describe("SettingsPage Component", () => {
     expect(toastErrorMock).not.toHaveBeenCalled();
   });
 
-  it("should trigger directory management callbacks inside advanced tab", () => {
+  it("should trigger directory management callbacks in general and advanced tabs", () => {
     renderSettingsPage();
+
+    fireEvent.click(screen.getByTitle("settings.browseDirectory"));
+    expect(settingsMock.browseAppConfigDir).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTitle("settings.resetDefault"));
+    expect(settingsMock.resetAppConfigDir).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(
+      screen.getByPlaceholderText("settings.browsePlaceholderApp"),
+      { target: { value: "/app/new" } },
+    );
+    expect(settingsMock.updateAppConfigDir).toHaveBeenCalledWith("/app/new");
 
     fireEvent.click(screen.getByText("settings.tabAdvanced"));
     fireEvent.click(screen.getByText("settings.advanced.configDir.title"));
@@ -469,14 +477,159 @@ describe("SettingsPage Component", () => {
       "codex",
       "/new/path",
     );
+  });
 
-    fireEvent.click(screen.getByText("browse-app-config"));
-    expect(settingsMock.browseAppConfigDir).toHaveBeenCalledTimes(1);
+  it("keeps skills groups in general tab and removes global proxy from advanced tab", () => {
+    renderSettingsPage();
 
-    fireEvent.click(screen.getByText("reset-app-config"));
-    expect(settingsMock.resetAppConfigDir).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("settings.appConfigDir")).toBeInTheDocument();
+    expect(screen.getByText("settings.skillStorage.title")).toBeInTheDocument();
+    expect(
+      Boolean(
+        screen
+          .getByText("settings.appConfigDir")
+          .compareDocumentPosition(
+            screen.getByText("settings.skillStorage.title"),
+          ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(tMock).toHaveBeenCalledWith("settings.skillStorage.mskillsHint", {
+      path: "/app-config/skills/",
+    });
+    expect(screen.getByText("settings.skillSync.title")).toBeInTheDocument();
+    expect(
+      screen.getByText("settings.skillUsageWeekMode.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("settings.advanced.globalProxy.title"),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("change-app-config"));
-    expect(settingsMock.updateAppConfigDir).toHaveBeenCalledWith("/app/new");
+    fireEvent.click(screen.getByText("settings.tabAdvanced"));
+    expect(
+      screen.queryByText("settings.advanced.globalProxy.title"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("settings.advanced.configDir.title"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows inline migration confirmation when switching skill storage with installed skills", async () => {
+    server.use(
+      http.post("http://tauri.local/get_installed_skills", () =>
+        HttpResponse.json([{ id: "skill-1", name: "Demo Skill" }]),
+      ),
+    );
+    renderSettingsPage();
+
+    expect(
+      await screen.findByText("settings.skillStorage.migratesBadge"),
+    ).toBeInTheDocument();
+
+    const unifiedBtn = screen.getByRole("button", {
+      name: "settings.skillStorage.unified",
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.click(unifiedBtn);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("allows selecting all visible apps from app visibility header", async () => {
+    const autoSaveSettings = vi.fn().mockResolvedValue(undefined);
+    settingsMock = createSettingsMock({
+      autoSaveSettings,
+      settings: {
+        ...createSettingsMock().settings,
+        visibleApps: {
+          claude: false,
+          "claude-desktop": true,
+          codex: false,
+        },
+      },
+    });
+
+    renderSettingsPage();
+
+    const selectAllBtn = screen.getByRole("button", {
+      name: "settings.appVisibility.selectAll",
+    });
+    expect(selectAllBtn).not.toBeDisabled();
+    fireEvent.click(selectAllBtn);
+
+    await waitFor(() =>
+      expect(autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: {
+          claude: true,
+          "claude-desktop": true,
+          codex: true,
+          gemini: true,
+          antigravity: true,
+          grokbuild: true,
+          opencode: true,
+          openclaw: true,
+          hermes: true,
+          pi: true,
+          dsh: true,
+          mcode: true,
+        },
+      }),
+    );
+
+    settingsMock = createSettingsMock({
+      settings: {
+        ...createSettingsMock().settings,
+        visibleApps: undefined,
+      },
+    });
+    renderSettingsPage();
+    const disabledBtns = screen.getAllByRole("button", {
+      name: "settings.appVisibility.selectAll",
+    });
+    expect(disabledBtns.at(-1)).toBeDisabled();
+  });
+
+  it("prompts confirmation and passes migrate flag when appConfigDir changed", async () => {
+    const saveSettings = vi.fn().mockResolvedValue({ requiresRestart: true });
+    settingsMock = createSettingsMock({
+      appConfigDir: "/new/app-config",
+      appConfigDirChanged: true,
+      currentActiveAppConfigDir: "/old/app-config",
+      resolvedDirs: {
+        ...createSettingsMock().resolvedDirs,
+        appConfig: "/new/app-config",
+      },
+      saveSettings,
+    });
+
+    renderSettingsPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("settings.appConfigDirConfirm.title"),
+    ).toBeInTheDocument();
+
+    const checkbox = screen.getByRole("checkbox") as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.appConfigDirConfirm.confirmSwitchOnly",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(saveSettings).toHaveBeenCalledWith(undefined, {
+        silent: false,
+        migrateAppConfigDir: false,
+      }),
+    );
   });
 });

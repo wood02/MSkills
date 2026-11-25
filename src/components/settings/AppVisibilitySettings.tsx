@@ -1,12 +1,9 @@
-import { useEffect, useState } from "react";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useTranslation } from "react-i18next";
-import { Filter } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { ToggleRow } from "@/components/ui/toggle-row";
+import { Check } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { SettingsRow } from "@/components/settings/SettingsSection";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import type { VisibleApps } from "@/types";
 import type { AppId } from "@/lib/api";
@@ -47,23 +44,26 @@ export function AppVisibilitySettings({
   const { t } = useTranslation();
 
   const visibleApps: VisibleApps = settings.visibleApps ?? DEFAULT_VISIBLE_APPS;
-  const savedProfile = settings.dshProfile ?? "web";
-  // Settings autosave on change, so keep keystrokes local until the profile is committed.
-  const [profile, setProfile] = useState(savedProfile);
-  useEffect(() => setProfile(savedProfile), [savedProfile]);
-  const profileValid = /^[A-Za-z0-9_-]*$/.test(profile.trim());
-  const commitProfile = () => {
-    const next = profile.trim() || "web";
-    if (!profileValid) return;
-    setProfile(next);
-    if (next !== savedProfile) onChange({ dshProfile: next });
+  const visibleCount = APP_CONFIG.filter(
+    (app) => visibleApps[app.id] ?? DEFAULT_VISIBLE_APPS[app.id] ?? true,
+  ).length;
+
+  const allSelected = visibleCount === APP_CONFIG.length;
+
+  const handleSelectAll = () => {
+    if (allSelected) return;
+
+    const nextVisibleApps: VisibleApps = { ...visibleApps };
+    for (const app of APP_CONFIG) {
+      nextVisibleApps[app.id] = true;
+    }
+
+    onChange({ visibleApps: nextVisibleApps });
   };
 
-  // Count how many apps are currently visible
-  const visibleCount = Object.values(visibleApps).filter(Boolean).length;
-
   const handleToggle = (appId: AppId) => {
-    const isCurrentlyVisible = visibleApps[appId];
+    const isCurrentlyVisible =
+      visibleApps[appId] ?? DEFAULT_VISIBLE_APPS[appId] ?? true;
     // Prevent disabling the last visible app
     if (isCurrentlyVisible && visibleCount <= 1) return;
 
@@ -76,100 +76,90 @@ export function AppVisibilitySettings({
   };
 
   return (
-    <section className="space-y-2">
-      <header className="space-y-1">
-        <h3 className="text-sm font-medium">
-          {t("settings.appVisibility.title")}
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          {t("settings.appVisibility.description")}
-        </p>
-      </header>
-      <div className="flex flex-wrap gap-1 rounded-md border border-border-default bg-background p-1">
-        {APP_CONFIG.map((app) => {
-          const isVisible =
-            visibleApps[app.id] ?? DEFAULT_VISIBLE_APPS[app.id] ?? true;
-          // Disable button if this is the last visible app
-          const isDisabled = isVisible && visibleCount <= 1;
-
-          return (
-            <AppButton
-              key={app.id}
-              active={isVisible}
-              disabled={isDisabled}
-              onClick={() => handleToggle(app.id)}
-              icon={app.icon}
-              name={t(app.nameKey)}
+    <>
+      <SettingsRow
+        layout="stacked"
+        title={t("settings.appVisibility.title")}
+        description={t("settings.appVisibility.description")}
+        action={
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center rounded-full border border-border/80 bg-secondary px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+              {t("settings.appVisibility.selectedCount", {
+                selected: visibleCount,
+                total: APP_CONFIG.length,
+                defaultValue: "已选 {{selected}} / {{total}}",
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={handleSelectAll}
+              disabled={allSelected}
+              className="inline-flex items-center rounded-full border border-border/80 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border/80 disabled:hover:bg-background disabled:hover:text-foreground"
             >
-              {t(app.nameKey)}
-            </AppButton>
-          );
-        })}
-      </div>
-      <div className="space-y-2 pt-2">
-        <Label htmlFor="dsh-profile">{t("dsh.profile")}</Label>
-        <Input
-          id="dsh-profile"
-          value={profile}
-          onChange={(e) => setProfile(e.target.value)}
-          onBlur={commitProfile}
-          onKeyDown={(e) => e.key === "Enter" && commitProfile()}
-          aria-invalid={!profileValid}
-          placeholder="web"
-        />
-        {!profileValid && (
-          <p className="text-xs text-destructive">{t("dsh.profileInvalid")}</p>
-        )}
-        <p className="text-xs text-muted-foreground">{t("dsh.profileHint")}</p>
-      </div>
-      <ToggleRow
-        icon={<Filter className="h-4 w-4 text-violet-500" />}
+              {t("settings.appVisibility.selectAll", {
+                defaultValue: "全选",
+              })}
+            </button>
+          </div>
+        }
+      >
+        <div className="flex flex-wrap gap-1.5">
+          {APP_CONFIG.map((app) => {
+            const isVisible =
+              visibleApps[app.id] ?? DEFAULT_VISIBLE_APPS[app.id] ?? true;
+            const isDisabled = isVisible && visibleCount <= 1;
+            const name = t(app.nameKey);
+
+            return (
+              <button
+                key={app.id}
+                type="button"
+                aria-pressed={isVisible}
+                disabled={isDisabled}
+                onClick={() => handleToggle(app.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-65",
+                  isVisible
+                    ? "border-primary/45 bg-primary/10 text-foreground hover:border-primary/65"
+                    : "border-border bg-transparent text-muted-foreground hover:border-primary/35 hover:text-foreground",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                    isVisible
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-muted-foreground/45 bg-transparent",
+                  )}
+                >
+                  {isVisible ? (
+                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                  ) : null}
+                </span>
+                <ProviderIcon icon={app.icon} name={name} size={14} />
+                <span>{name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </SettingsRow>
+
+      <SettingsRow
         title={t("settings.appVisibility.skillsFollowVisibleApps")}
         description={t(
           "settings.appVisibility.skillsFollowVisibleAppsDescription",
         )}
-        checked={settings.skillsFollowVisibleApps ?? false}
-        onCheckedChange={(value) =>
-          onChange({ skillsFollowVisibleApps: value })
+        action={
+          <Switch
+            checked={settings.skillsFollowVisibleApps ?? false}
+            onCheckedChange={(value) =>
+              onChange({ skillsFollowVisibleApps: value })
+            }
+            aria-label={t("settings.appVisibility.skillsFollowVisibleApps")}
+          />
         }
       />
-    </section>
-  );
-}
-
-interface AppButtonProps {
-  active: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  icon: string;
-  name: string;
-  children: React.ReactNode;
-}
-
-function AppButton({
-  active,
-  disabled,
-  onClick,
-  icon,
-  name,
-  children,
-}: AppButtonProps) {
-  return (
-    <Button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      size="sm"
-      variant={active ? "default" : "ghost"}
-      className={cn(
-        "min-w-[90px] w-auto gap-1.5 px-3",
-        active
-          ? "shadow-sm"
-          : "text-muted-foreground hover:text-foreground hover:bg-muted",
-      )}
-    >
-      <ProviderIcon icon={icon} name={name} size={14} />
-      {children}
-    </Button>
+    </>
   );
 }
