@@ -36,6 +36,10 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/list_skill_groups`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_current_skill_group`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/update_skill_group_skills`, () =>
+    success({ id: "g1", name: "Group", skills: [] }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/open_skill_folder`, () => success(true)),
   http.post(`${TAURI_ENDPOINT}/check_skill_updates`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_installed_skills`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/list_skill_files`, () =>

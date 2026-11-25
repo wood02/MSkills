@@ -535,7 +535,10 @@ describe("SkillsPage - skills.sh install (regression)", () => {
     ).toEqual(["refresh-repos", "manage-repos"]);
     expect(
       getSkillsPageHeaderActions("skillssh").map((action) => action.key),
-    ).toEqual(["manage-repos"]);
+    ).toEqual([]);
+    expect(
+      getSkillsPageHeaderActions("custom").map((action) => action.key),
+    ).toEqual([]);
   });
 
   it("defaults to the 24-hour leaderboard and installs by the selected repository key", async () => {

@@ -1,26 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowLeftRight,
-  ArrowUpCircle,
-  ArrowUpDown,
-  Filter,
-  Sparkles,
-  Trash2,
-  ExternalLink,
-  RefreshCw,
-  Loader2,
-  Search,
-  Eye,
-  Download,
-  ChevronRight,
-  FolderGit2,
-  X,
-  Zap,
-} from "lucide-react";
+import { ArrowLeftRight, Sparkles, Search, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Portal as TooltipPortal } from "@radix-ui/react-tooltip";
 import {
   Tooltip,
@@ -53,48 +35,34 @@ import {
 } from "@/hooks/useSkills";
 import { useViewState } from "@/hooks/useViewState";
 import type { AppId } from "@/lib/api/types";
-import type { SkillUsageWeekMode, VisibleApps } from "@/types";
+import type { VisibleApps } from "@/types";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { settingsApi, skillsApi } from "@/lib/api";
+import { skillsApi } from "@/lib/api";
 import { DeployToProjectDialog } from "@/components/projects/DeployToProjectDialog";
 import { toast } from "sonner";
 import { APP_ICON_MAP, SKILLS_APP_IDS } from "@/config/appConfig";
 import { AppCountBar } from "@/components/common/AppCountBar";
-import { AppToggleGroup } from "@/components/common/AppToggleGroup";
-import { ListItemRow } from "@/components/common/ListItemRow";
-import { ManagementListSearch } from "@/components/common/ManagementListSearch";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SkillDocumentPanel } from "./SkillDocumentPanel";
-import { SkillDescription } from "./SkillDescription";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { ImeSafeInput } from "@/components/ui/ime-safe-input";
+  SkillsFilterToolbar,
+  type SkillAppLogic,
+  type SkillCallFilter,
+  type SkillEnableFilter,
+} from "./SkillsFilterToolbar";
 import type {
   SkillUsageRange,
   SkillUsageSnapshot,
   SkillUsageSummary,
 } from "@/lib/api/skills";
-import { SkillUsageTrend } from "./SkillUsageTrend";
-import {
-  formatTokens,
-  skillUsageColor,
-  skillUsageTotals,
-} from "@/lib/skillUsage";
+import { skillUsageColor, skillUsageTotals } from "@/lib/skillUsage";
+import { InstalledSkillListItem } from "./InstalledSkillListItem";
+import { PluginSkillsSection } from "./PluginSkillsSection";
+import { SkillUpdateNoticeBanner } from "./SkillUpdateNoticeBanner";
+import { CreateSkillDialog } from "./CreateSkillDialog";
+import { ImportSkillsDialog } from "./ImportSkillsDialog";
+import { RestoreSkillsDialog } from "./RestoreSkillsDialog";
 
 const IMPORT_SKILLS_APP_IDS = SKILLS_APP_IDS.filter((app) => app !== "pi");
 
@@ -103,6 +71,55 @@ const getSkillSource = (skill: InstalledSkill) =>
     ? `${skill.repoOwner}/${skill.repoName}`
     : "local";
 
+const getSkillShortDir = (skill: InstalledSkill) =>
+  skill.directory.split(/[\\/]/).pop() ?? "";
+
+const matchesSkillQuery = (skill: InstalledSkill, query: string): boolean => {
+  if (!query) return true;
+  const searchableValues = [
+    skill.name,
+    skill.id,
+    skill.description,
+    skill.directory,
+    skill.repoOwner,
+    skill.repoName,
+    skill.repoOwner && skill.repoName
+      ? `${skill.repoOwner}/${skill.repoName}`
+      : undefined,
+  ];
+  return searchableValues.some((value) =>
+    value?.toLocaleLowerCase().includes(query),
+  );
+};
+
+const matchesSkillEnable = (
+  skill: InstalledSkill,
+  enableFilter: SkillEnableFilter,
+  visibleAppIds: AppId[],
+): boolean => {
+  if (enableFilter === "all") return true;
+  const scope = visibleAppIds.length > 0 ? visibleAppIds : SKILLS_APP_IDS;
+  const enabledCount = scope.filter((app) => Boolean(skill.apps[app])).length;
+  if (enableFilter === "allEnabled") {
+    return scope.length > 0 && enabledCount === scope.length;
+  }
+  if (enableFilter === "partial") {
+    return enabledCount > 0 && enabledCount < scope.length;
+  }
+  return enabledCount === 0;
+};
+
+const matchesSkillCall = (
+  skill: InstalledSkill,
+  callFilter: SkillCallFilter,
+  usageRecords: Map<string, SkillUsageSummary[]>,
+): boolean => {
+  if (callFilter === "all") return true;
+  const rows = usageRecords.get(getSkillShortDir(skill)) ?? [];
+  const totalCalls = rows.reduce((sum, row) => sum + row.count, 0);
+  return callFilter === "called" ? totalCalls > 0 : totalCalls === 0;
+};
+
 interface UnifiedSkillsPanelProps {
   onOpenDiscovery: () => void;
   currentApp: AppId;
@@ -110,6 +127,7 @@ interface UnifiedSkillsPanelProps {
   onInteractionBlockedChange?: (blocked: boolean) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
   onCheckUpdatesStateChange?: (state: SkillsCheckUpdatesState) => void;
+  onUpdateNoticeVisibleChange?: (visible: boolean) => void;
 }
 
 export interface SkillsCheckUpdatesState {
@@ -124,31 +142,6 @@ export interface UnifiedSkillsPanelHandle {
   openInstallFromZip: () => void;
   openRestoreFromBackup: () => void;
   checkUpdates: () => void;
-}
-
-/** Most recent use in the selected range as relative time, or "" when unused. */
-function formatLastUsed(rows: { lastUsed: number }[], locale: string): string {
-  const last = Math.max(0, ...rows.map((row) => row.lastUsed));
-  if (!last) return "";
-  const diff = last - Date.now() / 1000;
-  const [unit, size] = (
-    [
-      ["day", 86400],
-      ["hour", 3600],
-      ["minute", 60],
-    ] as const
-  ).find(([, size]) => -diff >= size) ?? ["minute", 60];
-  return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
-    Math.round(diff / size),
-    unit,
-  );
-}
-
-function formatSkillBackupDate(unixSeconds: number): string {
-  const date = new Date(unixSeconds * 1000);
-  return Number.isNaN(date.getTime())
-    ? String(unixSeconds)
-    : date.toLocaleString();
 }
 
 function groupUsageRecords(records: SkillUsageSummary[] = []) {
@@ -173,8 +166,9 @@ const UnifiedSkillsPanel = React.forwardRef<
     onInteractionBlockedChange,
     onNavigationBlockedChange,
     onCheckUpdatesStateChange,
+    onUpdateNoticeVisibleChange,
   } = props;
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     title: string;
@@ -198,8 +192,29 @@ const UnifiedSkillsPanel = React.forwardRef<
   const [expandedPlugins, setExpandedPlugins] = useState<Set<string>>(
     () => new Set(),
   );
-  // "all" | "local" | "owner/repo"
-  const [sourceFilter, setSourceFilter] = useViewState("skills.source", "all");
+  // [] = all, else subset of "local" | "plugins" | "owner/repo"
+  const [sourceFilters, setSourceFilters] = useViewState<string[]>(
+    "skills.sources",
+    [],
+  );
+  // "all" | "allEnabled" | "partial" | "idle"
+  const [enableFilter, setEnableFilter] = useViewState<SkillEnableFilter>(
+    "skills.enableFilter",
+    "all",
+  );
+  // "all" | "called" | "uncalled"
+  const [callFilter, setCallFilter] = useViewState<SkillCallFilter>(
+    "skills.callFilter",
+    "all",
+  );
+  const [appFilters, setAppFilters] = useViewState<AppId[]>(
+    "skills.appFilters",
+    [],
+  );
+  const [appLogic, setAppLogic] = useViewState<SkillAppLogic>(
+    "skills.appLogic",
+    "or",
+  );
   const [sortOrder, setSortOrder] = useViewState("skills.sort", "usage");
   const [usageRange, setUsageRange] = useViewState<SkillUsageRange>(
     "skills.usageRange",
@@ -371,6 +386,19 @@ const UnifiedSkillsPanel = React.forwardRef<
   const activeOnlyUpdatable =
     onlyUpdatableFilter && applicableSkillUpdates.length > 0;
 
+  const showUpdateSlot =
+    applicableSkillUpdates.length > 0 &&
+    (!updateNoticeDismissed || isUpdatingAll);
+
+  React.useEffect(() => {
+    onUpdateNoticeVisibleChange?.(showUpdateSlot);
+  }, [showUpdateSlot, onUpdateNoticeVisibleChange]);
+
+  React.useEffect(
+    () => () => onUpdateNoticeVisibleChange?.(false),
+    [onUpdateNoticeVisibleChange],
+  );
+
   const repoSources = useMemo(
     () =>
       [
@@ -396,85 +424,113 @@ const UnifiedSkillsPanel = React.forwardRef<
     }
     return names;
   }, [usage.data?.snapshots]);
-  // 选中的仓库被卸载干净后回落到全部，避免列表莫名为空
-  const activeSourceFilter =
-    sourceFilter === "plugins"
-      ? allPluginSkillNames.size
-        ? "plugins"
-        : "all"
-      : sourceFilter === "local"
-        ? hasLocalSkills
-          ? "local"
-          : "all"
-        : repoSources.includes(sourceFilter)
-          ? sourceFilter
-          : "all";
+  // 选中的仓库被卸载干净后自动剔除无效项，避免列表莫名为空
+  const activeSourceFilters = useMemo(
+    () =>
+      sourceFilters.filter((source) => {
+        if (source === "plugins") return allPluginSkillNames.size > 0;
+        if (source === "local") return hasLocalSkills;
+        return repoSources.includes(source);
+      }),
+    [sourceFilters, allPluginSkillNames.size, hasLocalSkills, repoSources],
+  );
+  const activeRegularSources = useMemo(
+    () => activeSourceFilters.filter((source) => source !== "plugins"),
+    [activeSourceFilters],
+  );
+  const isOnlyPluginsSource =
+    activeSourceFilters.length === 1 && activeSourceFilters[0] === "plugins";
 
-  const filteredSkills = useMemo(() => {
-    if (!skills || (!activeOnlyUpdatable && activeSourceFilter === "plugins")) {
-      return [];
+  const activeEnableFilter: SkillEnableFilter =
+    enableFilter === "allEnabled" ||
+    enableFilter === "partial" ||
+    enableFilter === "idle"
+      ? enableFilter
+      : "all";
+
+  const activeCallFilter: SkillCallFilter =
+    callFilter === "called" || callFilter === "uncalled" ? callFilter : "all";
+
+  const activeAppFilters: AppId[] = useMemo(
+    () =>
+      activeEnableFilter === "idle" || activeEnableFilter === "allEnabled"
+        ? []
+        : appFilters.filter((app) => visibleSkillAppIds.includes(app)),
+    [activeEnableFilter, appFilters, visibleSkillAppIds],
+  );
+  const activeAppLogic: SkillAppLogic = appLogic === "and" ? "and" : "or";
+
+  const handleToggleSourceFilter = (source: string) => {
+    if (source === "all") {
+      setSourceFilters([]);
+      return;
     }
+    const exists = activeSourceFilters.includes(source);
+    const next = exists
+      ? activeSourceFilters.filter((item) => item !== source)
+      : [...activeSourceFilters, source];
+    setSourceFilters(next);
+    if (next.length === 1 && next[0] === "plugins") {
+      setEnableFilter("all");
+      setCallFilter("all");
+      setAppFilters([]);
+    }
+  };
 
-    const baseSkills = activeOnlyUpdatable
-      ? skills.filter((skill) => Boolean(updatesMap[skill.id]))
-      : activeSourceFilter === "all"
-        ? skills
-        : skills.filter(
-            (skill) => getSkillSource(skill) === activeSourceFilter,
-          );
-    const query = searchQuery.trim().toLocaleLowerCase();
-    if (!query) return baseSkills;
+  const stripPluginsSource = () => {
+    if (sourceFilters.includes("plugins")) {
+      setSourceFilters(sourceFilters.filter((item) => item !== "plugins"));
+    }
+  };
 
-    return baseSkills.filter((skill) => {
-      const searchableValues = [
-        skill.name,
-        skill.id,
-        skill.description,
-        skill.directory,
-        skill.repoOwner,
-        skill.repoName,
-        skill.repoOwner && skill.repoName
-          ? `${skill.repoOwner}/${skill.repoName}`
-          : undefined,
-      ];
+  const handleEnableFilterChange = (nextEnable: SkillEnableFilter) => {
+    setEnableFilter(nextEnable);
+    if (nextEnable === "idle" || nextEnable === "allEnabled") {
+      setAppFilters([]);
+    }
+    if (nextEnable !== "all") {
+      stripPluginsSource();
+    }
+  };
 
-      return searchableValues.some((value) =>
-        value?.toLocaleLowerCase().includes(query),
-      );
-    });
-  }, [
-    activeOnlyUpdatable,
-    activeSourceFilter,
-    searchQuery,
-    skills,
-    updatesMap,
-  ]);
+  const handleCallFilterChange = (nextCall: SkillCallFilter) => {
+    setCallFilter(nextCall);
+    if (nextCall !== "all") {
+      stripPluginsSource();
+    }
+  };
 
-  // 计数和批量开关都只作用于当前筛选结果
-  const enabledCounts = useMemo(() => {
-    const counts = {
-      claude: 0,
-      "claude-desktop": 0,
-      codex: 0,
-      gemini: 0,
-      grokbuild: 0,
-      opencode: 0,
-      openclaw: 0,
-      hermes: 0,
-      pi: 0,
-      mcode: 0,
-      dsh: 0,
-      antigravity: 0,
-    };
-    filteredSkills.forEach((skill) => {
-      for (const app of SKILLS_APP_IDS) {
-        if (skill.apps[app]) {
-          counts[app]++;
-        }
-      }
-    });
-    return counts;
-  }, [filteredSkills]);
+  const handleToggleAppFilter = (app: AppId) => {
+    const exists = activeAppFilters.includes(app);
+    const next = exists
+      ? activeAppFilters.filter((item) => item !== app)
+      : [...activeAppFilters, app];
+    setAppFilters(next);
+    if (
+      next.length > 0 &&
+      (activeEnableFilter === "idle" || activeEnableFilter === "allEnabled")
+    ) {
+      setEnableFilter("all");
+    }
+    if (next.length > 0) {
+      stripPluginsSource();
+    }
+  };
+
+  const handleClearFiltersOnly = () => {
+    setSourceFilters([]);
+    setEnableFilter("all");
+    setCallFilter("all");
+    setAppFilters([]);
+  };
+
+  const handleClearAllFilters = () => {
+    setSearchQuery("");
+    setSourceFilters([]);
+    setEnableFilter("all");
+    setCallFilter("all");
+    setAppFilters([]);
+  };
 
   const usageRecords = useMemo(
     () => groupUsageRecords(usageSnapshot?.records),
@@ -484,6 +540,77 @@ const UnifiedSkillsPanel = React.forwardRef<
     () => groupUsageRecords(usageSnapshot?.pluginHookRecords),
     [usageSnapshot],
   );
+
+  const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
+
+  const filteredSkills = useMemo(() => {
+    if (!skills || (!activeOnlyUpdatable && isOnlyPluginsSource)) {
+      return [];
+    }
+
+    let baseSkills = activeOnlyUpdatable
+      ? skills.filter((skill) => Boolean(updatesMap[skill.id]))
+      : activeSourceFilters.length === 0
+        ? skills
+        : skills.filter((skill) =>
+            activeRegularSources.includes(getSkillSource(skill)),
+          );
+
+    if (!activeOnlyUpdatable) {
+      if (activeEnableFilter !== "all") {
+        baseSkills = baseSkills.filter((skill) =>
+          matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds),
+        );
+      }
+      if (activeCallFilter !== "all") {
+        baseSkills = baseSkills.filter((skill) =>
+          matchesSkillCall(skill, activeCallFilter, usageRecords),
+        );
+      }
+      if (activeAppFilters.length > 0) {
+        baseSkills = baseSkills.filter((skill) =>
+          activeAppLogic === "and"
+            ? activeAppFilters.every((app) => Boolean(skill.apps[app]))
+            : activeAppFilters.some((app) => Boolean(skill.apps[app])),
+        );
+      }
+    }
+
+    if (!normalizedSearchQuery) return baseSkills;
+
+    return baseSkills.filter((skill) =>
+      matchesSkillQuery(skill, normalizedSearchQuery),
+    );
+  }, [
+    activeAppFilters,
+    activeAppLogic,
+    activeCallFilter,
+    activeEnableFilter,
+    activeOnlyUpdatable,
+    activeRegularSources,
+    activeSourceFilters.length,
+    isOnlyPluginsSource,
+    normalizedSearchQuery,
+    skills,
+    updatesMap,
+    usageRecords,
+    visibleSkillAppIds,
+  ]);
+
+  // 计数和批量开关都只作用于当前筛选结果
+  const enabledCounts = useMemo(() => {
+    const counts = Object.fromEntries(
+      SKILLS_APP_IDS.map((app) => [app, 0]),
+    ) as Record<AppId, number>;
+    filteredSkills.forEach((skill) => {
+      for (const app of SKILLS_APP_IDS) {
+        if (skill.apps[app]) {
+          counts[app]++;
+        }
+      }
+    });
+    return counts;
+  }, [filteredSkills]);
 
   const sortedSkills = useMemo(() => {
     const metrics = new Map(
@@ -498,12 +625,29 @@ const UnifiedSkillsPanel = React.forwardRef<
           : rows.reduce((sum, row) => sum + row.count, 0),
       ]),
     );
+    const lastUsedMap = new Map(
+      [...usageRecords].map(([name, rows]) => [
+        name,
+        Math.max(0, ...rows.map((row) => row.lastUsed)),
+      ]),
+    );
     return [...filteredSkills].sort((a, b) => {
+      if (sortOrder === "nameDesc") {
+        return b.name.localeCompare(a.name, undefined, { sensitivity: "base" });
+      }
       if (sortOrder === "usage") {
         const metricDifference =
-          (metrics.get(b.directory.split(/[\\/]/).pop() ?? "") ?? 0) -
-          (metrics.get(a.directory.split(/[\\/]/).pop() ?? "") ?? 0);
+          (metrics.get(getSkillShortDir(b)) ?? 0) -
+          (metrics.get(getSkillShortDir(a)) ?? 0);
         if (metricDifference) return metricDifference;
+      } else if (sortOrder === "lastUsed") {
+        const lastUsedDifference =
+          (lastUsedMap.get(getSkillShortDir(b)) ?? 0) -
+          (lastUsedMap.get(getSkillShortDir(a)) ?? 0);
+        if (lastUsedDifference) return lastUsedDifference;
+      } else if (sortOrder === "installedAt") {
+        const installedDifference = (b.installedAt ?? 0) - (a.installedAt ?? 0);
+        if (installedDifference) return installedDifference;
       }
       return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
     });
@@ -526,24 +670,30 @@ const UnifiedSkillsPanel = React.forwardRef<
   const pluginSkillNames = useMemo(() => {
     if (
       activeOnlyUpdatable ||
-      (activeSourceFilter !== "all" && activeSourceFilter !== "plugins")
+      activeEnableFilter !== "all" ||
+      activeCallFilter !== "all" ||
+      activeAppFilters.length > 0 ||
+      (activeSourceFilters.length > 0 &&
+        !activeSourceFilters.includes("plugins"))
     ) {
       return new Set<string>();
     }
-    const query = searchQuery.trim().toLocaleLowerCase();
     return new Set(
       [...allPluginSkillNames].filter((name) =>
         [name, pluginDescriptions[name]].some((value) =>
-          value?.toLocaleLowerCase().includes(query),
+          value?.toLocaleLowerCase().includes(normalizedSearchQuery),
         ),
       ),
     );
   }, [
+    activeAppFilters,
+    activeCallFilter,
+    activeEnableFilter,
     activeOnlyUpdatable,
-    activeSourceFilter,
+    activeSourceFilters,
     allPluginSkillNames,
+    normalizedSearchQuery,
     pluginDescriptions,
-    searchQuery,
   ]);
   // One group per plugin; unused Skills stay listed with 0.
   const pluginUsageGroups = useMemo(() => {
@@ -554,23 +704,23 @@ const UnifiedSkillsPanel = React.forwardRef<
     for (const name of pluginSkillNames) {
       const rows = usageRecords.get(name) ?? [];
       const plugin = name.split(":")[0];
-      const skills = groups.get(plugin) ?? [];
-      skills.push({
+      const list = groups.get(plugin) ?? [];
+      list.push({
         name,
         rows,
         count: rows.reduce((sum, row) => sum + row.count, 0),
       });
-      groups.set(plugin, skills);
+      groups.set(plugin, list);
     }
     return [...groups]
-      .map(([plugin, skills]) => {
+      .map(([plugin, list]) => {
         const rows = [
-          ...skills.flatMap((skill) => skill.rows),
+          ...list.flatMap((skill) => skill.rows),
           ...(pluginHookRecords.get(plugin) ?? []),
         ];
         return {
           plugin,
-          skills: skills.sort(
+          skills: list.sort(
             (a, b) => b.count - a.count || a.name.localeCompare(b.name),
           ),
           rows,
@@ -582,12 +732,7 @@ const UnifiedSkillsPanel = React.forwardRef<
 
   const usageSkillNames = useMemo(
     () =>
-      new Set([
-        ...filteredSkills.map(
-          (skill) => skill.directory.split(/[\\/]/).pop() ?? "",
-        ),
-        ...pluginSkillNames,
-      ]),
+      new Set([...filteredSkills.map(getSkillShortDir), ...pluginSkillNames]),
     [filteredSkills, pluginSkillNames],
   );
   const usageTotal = (snapshot?: SkillUsageSnapshot) => {
@@ -751,7 +896,11 @@ const UnifiedSkillsPanel = React.forwardRef<
           }
           const symlinkImpact = impact.filter((d) => d.mode === "symlink");
           const copyImpact = impact.filter((d) => d.mode !== "symlink");
-          const impactHint = `\n\n注意：该 Skill 当前已部署到 ${impact.length} 个项目位置（其中软链 ${symlinkImpact.length} 个、独立拷贝 ${copyImpact.length} 个）。卸载后，未拆除的软链将失效，拷贝将变为“全局源缺失”。`;
+          const impactHint = `\n\n${t("skills.uninstallProjectImpact", {
+            total: impact.length,
+            symlinks: symlinkImpact.length,
+            copies: copyImpact.length,
+          })}`;
           setConfirmDialog((prev) =>
             prev?.isOpen
               ? {
@@ -759,7 +908,9 @@ const UnifiedSkillsPanel = React.forwardRef<
                   message: `${baseMessage}${impactHint}`,
                   checkboxLabel:
                     symlinkImpact.length > 0
-                      ? `同时安全拆除 ${symlinkImpact.length} 个项目软链并清理 Git 忽略项`
+                      ? t("skills.uninstallUnlinkSymlinks", {
+                          count: symlinkImpact.length,
+                        })
                       : undefined,
                   checkboxDefaultChecked: symlinkImpact.length > 0,
                 }
@@ -921,8 +1072,17 @@ const UnifiedSkillsPanel = React.forwardRef<
       const next = !prev;
       if (next) {
         setSearchQuery("");
-        if (sourceFilter !== "all") {
-          setSourceFilter("all");
+        if (sourceFilters.length > 0) {
+          setSourceFilters([]);
+        }
+        if (enableFilter !== "all") {
+          setEnableFilter("all");
+        }
+        if (callFilter !== "all") {
+          setCallFilter("all");
+        }
+        if (appFilters.length > 0) {
+          setAppFilters([]);
         }
       }
       return next;
@@ -1004,16 +1164,11 @@ const UnifiedSkillsPanel = React.forwardRef<
             deleteError = error;
           }
 
-          // The backups query is disabled by default, so invalidation alone
-          // does not fetch authoritative data. Explicitly refresh after both
-          // success and failure (remove_dir_all may have made partial progress).
           let refreshedBackups: SkillBackupEntry[] | undefined;
           try {
             const result = await refetchSkillBackups({ throwOnError: true });
             refreshedBackups = result.data;
           } catch (error) {
-            // A refresh failure must not turn a completed deletion into a false
-            // "delete failed" report, or replace the original deletion error.
             console.error(
               "Failed to refresh Skill backups after deletion:",
               error,
@@ -1021,9 +1176,6 @@ const UnifiedSkillsPanel = React.forwardRef<
           }
 
           if (!deleteSucceeded) {
-            // remove_dir_all may finish removing the directory but still
-            // report an error. If the authoritative refresh confirms that the
-            // item is gone, close the now-stale confirmation dialog.
             if (
               refreshedBackups &&
               !refreshedBackups.some(
@@ -1077,154 +1229,164 @@ const UnifiedSkillsPanel = React.forwardRef<
     checkUpdates: handleCheckUpdates,
   }));
 
-  const showUpdateSlot =
-    applicableSkillUpdates.length > 0 &&
-    (!updateNoticeDismissed || isUpdatingAll);
-
-  const visibleUpdateChips = updateChipsExpanded
-    ? applicableSkillUpdates
-    : applicableSkillUpdates.slice(0, 3);
-  const hiddenUpdateCount = Math.max(0, applicableSkillUpdates.length - 3);
-  const progressPercent =
-    isUpdatingAll && updateProgress && updateProgress.total > 0
-      ? Math.min(
-          100,
-          Math.round((updateProgress.current / updateProgress.total) * 100),
-        )
-      : 0;
-
   const updateNoticeSlot = showUpdateSlot ? (
-    <div
-      role="region"
-      aria-label={t("skills.updateNotice.title", {
-        count: applicableSkillUpdates.length,
-      })}
-      className="relative flex flex-wrap items-center justify-between gap-3 border-b border-[#ede9e0] bg-[#fdfbf7] px-4 py-2.5 dark:border-[#38332c] dark:bg-[#262421]"
-    >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-foreground">
-          {isUpdatingAll ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600 dark:text-amber-400" />
-          ) : (
-            <ArrowUpCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-          )}
-          <span>
-            {isUpdatingAll && updateProgress
-              ? t("skills.updateNotice.updatingTitle", updateProgress)
-              : t("skills.updateNotice.title", {
-                  count: applicableSkillUpdates.length,
-                })}
-          </span>
-        </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {visibleUpdateChips.map((update) => {
-            const matchedSkill = skills?.find((s) => s.id === update.id);
-            return (
-              <button
-                key={update.id}
-                type="button"
-                disabled={!matchedSkill || interactionBlocked}
-                onClick={() => {
-                  if (matchedSkill) {
-                    setEditPreview(false);
-                    setPreviewSkill(matchedSkill);
-                  }
-                }}
-                title={t("skills.updateNotice.viewSkillHint", {
-                  name: update.name,
-                })}
-                className="inline-flex h-5 max-w-[11rem] items-center truncate rounded border border-[#e7e2d7] bg-background/95 px-1.5 font-mono text-[11px] text-foreground shadow-[0_1px_0_rgba(0,0,0,0.025)] transition-colors hover:border-amber-500/50 hover:text-amber-800 disabled:cursor-default disabled:opacity-70 dark:border-[#403a32] dark:shadow-none dark:hover:border-amber-400/50 dark:hover:text-amber-300"
-              >
-                {update.name}
-              </button>
-            );
-          })}
-          {hiddenUpdateCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setUpdateChipsExpanded((prev) => !prev)}
-              className="inline-flex h-5 items-center rounded border border-dashed border-amber-500/35 px-1.5 text-[11px] font-medium tabular-nums text-amber-800 transition-colors hover:bg-amber-500/10 dark:border-amber-400/35 dark:text-amber-300"
-            >
-              {updateChipsExpanded
-                ? t("skills.updateNotice.collapse")
-                : t("skills.updateNotice.moreCount", {
-                    count: hiddenUpdateCount,
-                  })}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          aria-pressed={activeOnlyUpdatable}
-          disabled={isUpdatingAll}
-          onClick={handleToggleOnlyUpdatable}
-          className={cn(
-            "h-7 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-60",
-            activeOnlyUpdatable
-              ? "border-amber-600/35 bg-amber-500/[0.12] text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300"
-              : "border-border bg-background text-muted-foreground hover:border-amber-500/35 hover:text-foreground",
-          )}
-        >
-          {t("skills.updateNotice.onlyUpdatable")}
-        </button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className={cn(
-            "h-7 gap-1 px-2.5 text-xs tabular-nums transition-colors disabled:opacity-90",
-            isUpdatingAll
-              ? "border-amber-600/22 bg-amber-500/[0.07] font-medium text-amber-900/85 dark:border-amber-400/22 dark:bg-amber-500/10 dark:text-amber-200/90"
-              : "border-amber-600/30 bg-amber-500/[0.12] font-semibold text-amber-800 hover:border-amber-600/45 hover:bg-amber-500/[0.18] hover:text-amber-900 dark:border-amber-400/35 dark:bg-amber-500/[0.16] dark:text-amber-300 dark:hover:border-amber-400/50 dark:hover:bg-amber-500/[0.22] dark:hover:text-amber-200",
-          )}
-          onClick={handleUpdateAll}
-          disabled={interactionBlocked}
-        >
-          {isUpdatingAll ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : (
-            <RefreshCw size={12} />
-          )}
-          {isUpdatingAll && updateProgress
-            ? t("skills.updateNotice.updatingProgress", updateProgress)
-            : isUpdatingAll
-              ? t("skills.updatingAll")
-              : t("skills.updateAll", {
-                  count: applicableSkillUpdates.length,
-                })}
-        </Button>
-        {!isUpdatingAll && (
-          <button
-            type="button"
-            onClick={() => {
-              setUpdateNoticeDismissed(true);
-              setOnlyUpdatableFilter(false);
-            }}
-            title={t("skills.updateNotice.dismiss")}
-            aria-label={t("skills.updateNotice.dismiss")}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-
-      {isUpdatingAll && updateProgress && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-amber-600/10 dark:bg-amber-400/12"
-        >
-          <div
-            className="h-full bg-amber-600/80 transition-all duration-300 ease-out dark:bg-amber-400/80"
-            style={{ width: `${progressPercent}%` }}
-          />
-        </div>
-      )}
-    </div>
+    <SkillUpdateNoticeBanner
+      updates={applicableSkillUpdates}
+      skills={skills}
+      isUpdatingAll={isUpdatingAll}
+      updateProgress={updateProgress}
+      chipsExpanded={updateChipsExpanded}
+      onToggleChipsExpanded={() => setUpdateChipsExpanded((prev) => !prev)}
+      onlyUpdatableActive={activeOnlyUpdatable}
+      onToggleOnlyUpdatable={handleToggleOnlyUpdatable}
+      onUpdateAll={handleUpdateAll}
+      onDismiss={() => {
+        setUpdateNoticeDismissed(true);
+        setOnlyUpdatableFilter(false);
+      }}
+      onPreviewSkill={(matchedSkill) => {
+        setEditPreview(false);
+        setPreviewSkill(matchedSkill);
+      }}
+      interactionBlocked={interactionBlocked}
+    />
   ) : null;
+
+  const { sourceCounts, enableCounts, callCounts, appCounts } = useMemo(() => {
+    const queryMatchedSkills = (skills ?? []).filter((skill) =>
+      matchesSkillQuery(skill, normalizedSearchQuery),
+    );
+    const queryMatchedPlugins = [...allPluginSkillNames].filter((name) =>
+      [name, pluginDescriptions[name]].some((value) =>
+        value?.toLocaleLowerCase().includes(normalizedSearchQuery),
+      ),
+    ).length;
+
+    const matchesSelectedApps = (skill: InstalledSkill) =>
+      activeAppFilters.length === 0 ||
+      (activeAppLogic === "and"
+        ? activeAppFilters.every((app) => Boolean(skill.apps[app]))
+        : activeAppFilters.some((app) => Boolean(skill.apps[app])));
+
+    const sourceBase = queryMatchedSkills.filter(
+      (skill) =>
+        matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
+        matchesSkillCall(skill, activeCallFilter, usageRecords) &&
+        matchesSelectedApps(skill),
+    );
+    const pluginsAllowed =
+      activeEnableFilter === "all" &&
+      activeCallFilter === "all" &&
+      activeAppFilters.length === 0;
+    const pluginsCount = pluginsAllowed ? queryMatchedPlugins : 0;
+
+    let localCount = 0;
+    const repos: Record<string, number> = {};
+    for (const repo of repoSources) {
+      repos[repo] = 0;
+    }
+    for (const skill of sourceBase) {
+      const src = getSkillSource(skill);
+      if (src === "local") {
+        localCount++;
+      } else if (src in repos) {
+        repos[src]++;
+      }
+    }
+
+    const sourceMatchedBase = isOnlyPluginsSource
+      ? []
+      : activeSourceFilters.length === 0
+        ? queryMatchedSkills
+        : queryMatchedSkills.filter((skill) =>
+            activeRegularSources.includes(getSkillSource(skill)),
+          );
+
+    const enableCallBase = sourceMatchedBase.filter((skill) =>
+      matchesSkillCall(skill, activeCallFilter, usageRecords),
+    );
+    // Choosing "allEnabled" or "idle" clears appFilters, so preview their counts without appFilters
+    const allEnabledCount = enableCallBase.filter((skill) =>
+      matchesSkillEnable(skill, "allEnabled", visibleSkillAppIds),
+    ).length;
+    const partialCount = enableCallBase.filter(
+      (skill) =>
+        matchesSelectedApps(skill) &&
+        matchesSkillEnable(skill, "partial", visibleSkillAppIds),
+    ).length;
+    const idleCount = enableCallBase.filter((skill) =>
+      matchesSkillEnable(skill, "idle", visibleSkillAppIds),
+    ).length;
+
+    const callBase = sourceMatchedBase.filter(
+      (skill) =>
+        matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
+        matchesSelectedApps(skill),
+    );
+    const calledCount = callBase.filter((skill) =>
+      matchesSkillCall(skill, "called", usageRecords),
+    ).length;
+    const uncalledCount = callBase.filter((skill) =>
+      matchesSkillCall(skill, "uncalled", usageRecords),
+    ).length;
+
+    // Clicking an app while in "allEnabled" or "idle" resets enableFilter to "all"
+    const appEnableConstraint: SkillEnableFilter =
+      activeEnableFilter === "idle" || activeEnableFilter === "allEnabled"
+        ? "all"
+        : activeEnableFilter;
+    const nextAppCounts: Partial<Record<AppId, number>> = {};
+    for (const app of visibleSkillAppIds) {
+      const targetAppsForPreview =
+        activeAppLogic === "and" && activeAppFilters.length > 0
+          ? activeAppFilters.includes(app)
+            ? activeAppFilters
+            : [...activeAppFilters, app]
+          : [app];
+      nextAppCounts[app] = sourceMatchedBase.filter(
+        (skill) =>
+          matchesSkillEnable(skill, appEnableConstraint, visibleSkillAppIds) &&
+          matchesSkillCall(skill, activeCallFilter, usageRecords) &&
+          targetAppsForPreview.every((targetApp) =>
+            Boolean(skill.apps[targetApp]),
+          ),
+      ).length;
+    }
+
+    return {
+      sourceCounts: {
+        all: sourceBase.length + pluginsCount,
+        local: localCount,
+        plugins: pluginsCount,
+        repos,
+      },
+      enableCounts: {
+        allEnabled: allEnabledCount,
+        partial: partialCount,
+        idle: idleCount,
+      },
+      callCounts: {
+        called: calledCount,
+        uncalled: uncalledCount,
+      },
+      appCounts: nextAppCounts,
+    };
+  }, [
+    activeAppFilters,
+    activeAppLogic,
+    activeCallFilter,
+    activeEnableFilter,
+    activeRegularSources,
+    activeSourceFilters.length,
+    allPluginSkillNames,
+    isOnlyPluginsSource,
+    normalizedSearchQuery,
+    pluginDescriptions,
+    repoSources,
+    skills,
+    usageRecords,
+    visibleSkillAppIds,
+  ]);
 
   return (
     <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden">
@@ -1352,17 +1514,6 @@ const UnifiedSkillsPanel = React.forwardRef<
             </>
           );
         }}
-        getCountDescription={(app, count) =>
-          [
-            t("skills.usage.enabledForApp", {
-              app: APP_ICON_MAP[app].label,
-              count,
-            }),
-            t(usageRange === "day" ? "skills.usage.today" : weekLabelKey) +
-              ": " +
-              agentUsageLabel(app),
-          ].join("\n")
-        }
         getHoverRows={(app, count) => [
           {
             label: t("skills.usage.enabledTitle"),
@@ -1383,126 +1534,58 @@ const UnifiedSkillsPanel = React.forwardRef<
         disabled={interactionBlocked}
       />
 
-      <div className="mb-4 flex flex-shrink-0 flex-wrap items-center gap-2">
-        <ManagementListSearch
-          value={searchQuery}
-          onValueChange={setSearchQuery}
-          placeholder={t("skills.installedSearchPlaceholder")}
-          ariaLabel={t("skills.installedSearchAriaLabel")}
-          clearLabel={t("common.clear")}
-          className="mb-0 min-w-52 flex-1"
-          inputClassName="h-9 rounded-lg text-[13px]"
-        />
-        <Select value={activeSourceFilter} onValueChange={setSourceFilter}>
-          <SelectTrigger
-            aria-label={t("skills.filter.repo")}
-            className="h-9 w-auto min-w-[116px] max-w-[210px] shrink-0 gap-2 rounded-lg px-2.5 text-[12.5px] font-medium tabular-nums"
-          >
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <Filter
-                className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75"
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                <SelectValue />
-              </span>
-            </span>
-          </SelectTrigger>
-          <SelectContent className="max-h-64">
-            <SelectItem value="all">
-              {t("skills.usage.allSources", { count: skills?.length ?? 0 })}
-            </SelectItem>
-            {hasLocalSkills && (
-              <SelectItem value="local">
-                {t("skills.local")}（
-                {
-                  skills?.filter((skill) => getSkillSource(skill) === "local")
-                    .length
-                }
-                ）
-              </SelectItem>
-            )}
-            {allPluginSkillNames.size > 0 && (
-              <SelectItem value="plugins">
-                {t("skills.usage.pluginSkills")}（{allPluginSkillNames.size}）
-              </SelectItem>
-            )}
-            {repoSources.map((source) => (
-              <SelectItem key={source} value={source}>
-                {source}（
-                {
-                  skills?.filter((skill) => getSkillSource(skill) === source)
-                    .length
-                }
-                ）
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={sortOrder} onValueChange={setSortOrder}>
-          <SelectTrigger
-            aria-label={t("skills.usage.sort")}
-            className="h-9 w-auto min-w-[104px] shrink-0 gap-2 rounded-lg px-2.5 text-[12.5px] font-medium"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <ArrowUpDown
-                className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75"
-                aria-hidden="true"
-              />
-              <SelectValue />
-            </span>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="name">{t("skills.usage.sortName")}</SelectItem>
-            <SelectItem value="usage">
-              {usageMode === "tokens"
-                ? t("skills.usage.sortTokens", "Token 消耗")
-                : t("skills.usage.sortUsage")}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        <div
-          className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border-default bg-muted/50 p-0.5"
-          role="group"
-          aria-label="模式切换"
-        >
-          <button
-            type="button"
-            aria-pressed={usageMode === "count"}
-            onClick={() => setUsageMode("count")}
-            className={cn(
-              "flex h-full items-center justify-center whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
-              usageMode === "count"
-                ? "bg-blue-50 font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-500/30"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {t("skills.usage.modeCount", "频次")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={usageMode === "tokens"}
-            onClick={() => setUsageMode("tokens")}
-            className={cn(
-              "flex h-full items-center justify-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
-              usageMode === "tokens"
-                ? "bg-purple-50 font-semibold text-purple-700 ring-1 ring-inset ring-purple-200 dark:bg-purple-500/15 dark:text-purple-300 dark:ring-purple-500/30"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Zap
-              className={cn(
-                "h-3 w-3 shrink-0",
-                usageMode === "tokens"
-                  ? "text-purple-600 dark:text-purple-300"
-                  : "text-muted-foreground",
-              )}
-              aria-hidden="true"
-            />
-            <span>{t("skills.usage.modeTokens", "Token")}</span>
-          </button>
-        </div>
-      </div>
+      <SkillsFilterToolbar
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        sourceFilters={activeSourceFilters}
+        onToggleSourceFilter={handleToggleSourceFilter}
+        enableFilter={activeEnableFilter}
+        onEnableFilterChange={handleEnableFilterChange}
+        callFilter={activeCallFilter}
+        onCallFilterChange={handleCallFilterChange}
+        appFilters={activeAppFilters}
+        onToggleAppFilter={handleToggleAppFilter}
+        onClearAppFilters={() => setAppFilters([])}
+        appLogic={activeAppLogic}
+        onAppLogicChange={setAppLogic}
+        onClearFiltersOnly={handleClearFiltersOnly}
+        onClearAll={handleClearAllFilters}
+        hasLocalSkills={hasLocalSkills}
+        hasPluginSkills={allPluginSkillNames.size > 0}
+        repoSources={repoSources}
+        visibleSkillAppIds={visibleSkillAppIds}
+        sourceCounts={sourceCounts}
+        enableCounts={enableCounts}
+        callCounts={callCounts}
+        callSectionLabel={t(
+          usageRange === "day"
+            ? "skills.filter.callSectionToday"
+            : weekMode === "calendar_week"
+              ? "skills.filter.callSectionCalendarWeek"
+              : "skills.filter.callSectionRolling7d",
+        )}
+        calledChipLabel={t(
+          usageRange === "day"
+            ? "skills.filter.usedToday"
+            : weekMode === "calendar_week"
+              ? "skills.filter.usedCalendarWeek"
+              : "skills.filter.usedRolling7d",
+        )}
+        uncalledChipLabel={t(
+          usageRange === "day"
+            ? "skills.filter.unusedToday"
+            : weekMode === "calendar_week"
+              ? "skills.filter.unusedCalendarWeek"
+              : "skills.filter.unusedRolling7d",
+        )}
+        appCounts={appCounts}
+        shownCount={filteredSkills.length + pluginSkillNames.size}
+        totalCount={(skills?.length ?? 0) + allPluginSkillNames.size}
+        sortOrder={sortOrder}
+        onSortOrderChange={setSortOrder}
+        usageMode={usageMode}
+        onUsageModeChange={setUsageMode}
+      />
 
       {usageError && (
         <p
@@ -1564,6 +1647,20 @@ const UnifiedSkillsPanel = React.forwardRef<
                   <p className="text-sm">
                     {t("skills.noInstalledSearchResults")}
                   </p>
+                  {(normalizedSearchQuery ||
+                    activeSourceFilters.length > 0 ||
+                    activeEnableFilter !== "all" ||
+                    activeCallFilter !== "all" ||
+                    activeAppFilters.length > 0) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={handleClearAllFilters}
+                    >
+                      {t("skills.filter.clearAll")}
+                    </Button>
+                  )}
                 </div>
               )}
             </>
@@ -1583,9 +1680,7 @@ const UnifiedSkillsPanel = React.forwardRef<
                     actionsDisabled={interactionBlocked}
                     appIds={visibleSkillAppIds}
                     usageRecords={
-                      usageRecords.get(
-                        skill.directory.split(/[\\/]/).pop() ?? "",
-                      ) ?? []
+                      usageRecords.get(getSkillShortDir(skill)) ?? []
                     }
                     usageRange={usageRange}
                     usageWeekMode={weekMode}
@@ -1598,9 +1693,7 @@ const UnifiedSkillsPanel = React.forwardRef<
                     }
                     usageMode={usageMode}
                     docTokens={
-                      usageSnapshot?.skillDocTokens?.[
-                        skill.directory.split(/[\\/]/).pop() ?? ""
-                      ]
+                      usageSnapshot?.skillDocTokens?.[getSkillShortDir(skill)]
                     }
                     onToggleApp={handleToggleApp}
                     onUninstall={() => void handleUninstall(skill)}
@@ -1615,212 +1708,31 @@ const UnifiedSkillsPanel = React.forwardRef<
               </div>
             </TooltipProvider>
           )}
-          {pluginUsageGroups.length > 0 && (
-            <div className={cn(filteredSkills.length > 0 && "mt-4")}>
-              <h3 className="mb-2 text-xs font-medium text-muted-foreground">
-                {t("skills.usage.pluginSkills")}
-              </h3>
-              <div className="space-y-2">
-                {pluginUsageGroups.map((group) => {
-                  // A plugin with one Skill is a plain row; there is nothing to expand.
-                  const single =
-                    group.skills.length === 1 ? group.skills[0].name : null;
-                  const shortName = single?.split(":").slice(1).join(":");
-                  // Searching opens groups so matching Skills are visible.
-                  const expanded =
-                    !single &&
-                    (!!searchQuery.trim() || expandedPlugins.has(group.plugin));
-                  const sources = pluginSources[group.plugin] ?? [];
-                  const tag = [
-                    shortName !== undefined &&
-                      shortName !== group.plugin &&
-                      group.plugin,
-                    ...new Set(sources.map((source) => source.marketplace)),
-                    ...new Set(sources.map((source) => source.version)),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  const commands = Math.max(
-                    0,
-                    ...sources.map((source) => source.commands),
-                  );
-                  const description =
-                    (single && pluginDescriptions[single]) ||
-                    pluginDescriptions[group.plugin];
-                  const heading = (
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5">
-                        <span className="font-medium text-sm text-foreground truncate">
-                          {shortName ?? group.plugin}
-                        </span>
-                        <span className="text-xs text-muted-foreground/50 truncate">
-                          {[
-                            tag,
-                            !single &&
-                              t("skills.usage.pluginSkillCount", {
-                                count: group.skills.length,
-                              }),
-                            commands > 0 &&
-                              t("skills.usage.pluginCommandCount", {
-                                count: commands,
-                              }),
-                            formatLastUsed(group.rows, i18n.language),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
-                      </span>
-                      {description && (
-                        <span
-                          className="block text-xs text-muted-foreground truncate"
-                          title={description}
-                        >
-                          {description}
-                        </span>
-                      )}
-                    </span>
-                  );
-                  return (
-                    <div
-                      key={group.plugin}
-                      className="rounded-xl border border-border-default overflow-hidden"
-                    >
-                      <ListItemRow isLast={!expanded}>
-                        {single ? (
-                          <div className="flex-1 min-w-0 flex items-center gap-1.5">
-                            <span className="w-4 flex-shrink-0" />
-                            {heading}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            aria-expanded={expanded}
-                            onClick={() =>
-                              setExpandedPlugins((current) => {
-                                const next = new Set(current);
-                                if (!next.delete(group.plugin))
-                                  next.add(group.plugin);
-                                return next;
-                              })
-                            }
-                            className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
-                          >
-                            <ChevronRight
-                              className={cn(
-                                "h-4 w-4 flex-shrink-0 text-muted-foreground transition-transform",
-                                expanded && "rotate-90",
-                              )}
-                            />
-                            {heading}
-                          </button>
-                        )}
-                        <div className="flex flex-shrink-0 items-center gap-1">
-                          {sources.map(({ app, marketplace }) => {
-                            const id = `${group.plugin}@${marketplace}`;
-                            const enabled = pluginStates.data?.[app]?.[id];
-                            const label = APP_ICON_MAP[app]?.label ?? app;
-                            return (
-                              <button
-                                key={`${app}:${marketplace}`}
-                                type="button"
-                                aria-pressed={!!enabled}
-                                disabled={
-                                  enabled === undefined ||
-                                  togglePlugin.isPending
-                                }
-                                title={t(
-                                  enabled === undefined
-                                    ? "skills.usage.pluginNotInstalled"
-                                    : enabled
-                                      ? "skills.usage.pluginEnabledIn"
-                                      : "skills.usage.pluginDisabledIn",
-                                  { app: label },
-                                )}
-                                onClick={() =>
-                                  togglePlugin.mutate(
-                                    { app, id, enabled: !enabled },
-                                    {
-                                      onSuccess: () =>
-                                        toast.success(
-                                          t("skills.usage.pluginToggled", {
-                                            app: label,
-                                          }),
-                                          { closeButton: true },
-                                        ),
-                                      onError: (error) =>
-                                        toast.error(t("common.error"), {
-                                          description: String(error),
-                                        }),
-                                    },
-                                  )
-                                }
-                                className={cn(
-                                  "rounded-md p-1 transition-opacity disabled:cursor-default",
-                                  enabled
-                                    ? "text-foreground"
-                                    : "opacity-30 grayscale hover:opacity-60",
-                                )}
-                              >
-                                {APP_ICON_MAP[app]?.icon}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <SkillUsageTrend
-                          records={group.rows}
-                          boundaries={usage.boundaries[usageRange]}
-                          range={usageRange}
-                          weekMode={weekMode}
-                          hoveredApp={null}
-                          status={usageSnapshot}
-                          mode={usageMode}
-                        />
-                      </ListItemRow>
-                      {expanded && (
-                        <div className="bg-muted/30">
-                          {group.skills.map(({ name, rows }, index) => (
-                            <ListItemRow
-                              key={name}
-                              isLast={index === group.skills.length - 1}
-                            >
-                              <div className="ml-6 flex-1 min-w-0 self-stretch flex items-center gap-2 border-l border-border-default pl-3">
-                                <span className="text-sm text-foreground flex-shrink-0">
-                                  {name.split(":").slice(1).join(":")}
-                                </span>
-                                {pluginDescriptions[name] && (
-                                  <span
-                                    className="min-w-0 truncate text-xs text-muted-foreground/70"
-                                    title={pluginDescriptions[name]}
-                                  >
-                                    {pluginDescriptions[name]}
-                                  </span>
-                                )}
-                                <span className="ml-auto text-xs text-muted-foreground/50 flex-shrink-0">
-                                  {formatLastUsed(rows, i18n.language)}
-                                </span>
-                              </div>
-                              <SkillUsageTrend
-                                records={rows}
-                                boundaries={usage.boundaries[usageRange]}
-                                range={usageRange}
-                                weekMode={weekMode}
-                                hoveredApp={null}
-                                status={usageSnapshot}
-                                mode={usageMode}
-                                docTokens={
-                                  usageSnapshot?.skillDocTokens?.[name]
-                                }
-                              />
-                            </ListItemRow>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          <PluginSkillsSection
+            groups={pluginUsageGroups}
+            hasInstalledSkillsAbove={filteredSkills.length > 0}
+            searchQuery={searchQuery}
+            expandedPlugins={expandedPlugins}
+            onToggleExpand={(plugin) =>
+              setExpandedPlugins((current) => {
+                const next = new Set(current);
+                if (!next.delete(plugin)) next.add(plugin);
+                return next;
+              })
+            }
+            pluginDescriptions={pluginDescriptions}
+            pluginSources={pluginSources}
+            pluginStates={pluginStates.data}
+            togglePluginPending={togglePlugin.isPending}
+            onTogglePlugin={(vars, options) =>
+              togglePlugin.mutate(vars, options)
+            }
+            usageBoundaries={usage.boundaries[usageRange]}
+            usageRange={usageRange}
+            weekMode={weekMode}
+            usageSnapshot={usageSnapshot}
+            usageMode={usageMode}
+          />
         </div>
       </ScrollArea>
 
@@ -1895,639 +1807,5 @@ const UnifiedSkillsPanel = React.forwardRef<
 });
 
 UnifiedSkillsPanel.displayName = "UnifiedSkillsPanel";
-
-interface InstalledSkillListItemProps {
-  skill: InstalledSkill;
-  appIds: AppId[];
-  usageRecords: SkillUsageSummary[];
-  usageRange: SkillUsageRange;
-  usageWeekMode?: SkillUsageWeekMode;
-  usageBoundaries: number[];
-  usageStatus?: Pick<SkillUsageSnapshot, "completed" | "error">;
-  usageMode?: "count" | "tokens";
-  docTokens?: number;
-  hasUpdate?: boolean;
-  isUpdating?: boolean;
-  actionsDisabled?: boolean;
-  onToggleApp: (id: string, app: AppId, enabled: boolean) => void;
-  onUninstall: () => void;
-  onPreview: () => void;
-  onDeployToProject?: () => void;
-  onUpdate?: () => void;
-  isLast?: boolean;
-}
-
-const InstalledSkillListItem: React.FC<InstalledSkillListItemProps> = ({
-  skill,
-  appIds,
-  usageRecords,
-  usageRange,
-  usageWeekMode = "rolling_7d",
-  usageBoundaries,
-  usageStatus,
-  usageMode = "count",
-  docTokens,
-  hasUpdate,
-  isUpdating,
-  actionsDisabled,
-  onToggleApp,
-  onUninstall,
-  onPreview,
-  onDeployToProject,
-  onUpdate,
-  isLast,
-}) => {
-  const { t } = useTranslation();
-  const [hoveredApp, setHoveredApp] = useState<AppId | null>(null);
-  const skillTotalTokens = usageRecords.reduce(
-    (sum, r) => sum + (r.inputTokens ?? 0) + (r.outputTokens ?? 0),
-    0,
-  );
-  const usageByApp = Object.fromEntries(
-    appIds.map((app) => {
-      const record = usageRecords.find((record) => record.app === app);
-      const supported = app in skillUsageColor;
-      const appTokens = record
-        ? (record.inputTokens ?? 0) + (record.outputTokens ?? 0)
-        : 0;
-      const emptyLabel = !supported
-        ? t("skills.usage.unsupported")
-        : usageStatus?.error
-          ? t("skills.usage.incomplete")
-          : !usageStatus?.completed
-            ? t("skills.usage.scanning")
-            : t(
-                usageRange === "day"
-                  ? "skills.usage.unusedToday"
-                  : usageWeekMode === "calendar_week"
-                    ? "skills.usage.unusedCalendarWeek"
-                    : "skills.usage.unusedWeek",
-              );
-      const lastUsed = record
-        ? new Date(record.lastUsed * 1000).toLocaleString()
-        : undefined;
-      return [
-        app,
-        {
-          count: record?.count ?? 0,
-          sessions: record?.sessions,
-          manualCount: record?.manualCount,
-          agentCount: record?.agentCount,
-          tokens: appTokens,
-          lastUsed,
-          warning:
-            record && !skill.apps[app]
-              ? t("skills.usage.disabledWithUsage")
-              : undefined,
-          note:
-            record && app === "codex" ? t("skills.usage.estimated") : undefined,
-          emptyLabel: record ? undefined : emptyLabel,
-          label: !supported
-            ? t("skills.usage.unsupported")
-            : [
-                record
-                  ? t("skills.usage.details", {
-                      count: record.count,
-                      sessions: record.sessions,
-                      manual: record.manualCount,
-                      agent: record.agentCount,
-                    })
-                  : emptyLabel,
-                lastUsed
-                  ? t("skills.usage.lastUsed", {
-                      time: lastUsed,
-                    })
-                  : "",
-                record && !skill.apps[app]
-                  ? t("skills.usage.disabledWithUsage")
-                  : "",
-                app === "codex" ? t("skills.usage.estimated") : "",
-              ]
-                .filter(Boolean)
-                .join("\n"),
-        },
-      ];
-    }),
-  );
-
-  const openDocs = async () => {
-    if (!skill.readmeUrl) return;
-    try {
-      await settingsApi.openExternal(skill.readmeUrl);
-    } catch {
-      // ignore
-    }
-  };
-
-  const sourceLabel = useMemo(() => {
-    if (skill.repoOwner && skill.repoName) {
-      return `${skill.repoOwner}/${skill.repoName}`;
-    }
-    return t("skills.local");
-  }, [skill.repoOwner, skill.repoName, t]);
-
-  return (
-    <ListItemRow isLast={isLast}>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="font-medium text-sm text-foreground truncate">
-            {skill.name}
-          </span>
-          {skill.readmeUrl && (
-            <button
-              type="button"
-              onClick={openDocs}
-              className="text-muted-foreground/60 hover:text-foreground flex-shrink-0"
-            >
-              <ExternalLink size={12} />
-            </button>
-          )}
-          <span className="text-xs text-muted-foreground/50 flex-shrink-0">
-            {sourceLabel}
-          </span>
-          {skillTotalTokens > 0 && (
-            <Badge
-              variant="outline"
-              className="h-4 shrink-0 gap-0.5 border-purple-500/30 bg-purple-500/10 px-1.5 py-0 text-[10px] font-normal tabular-nums text-purple-600 dark:text-purple-400"
-              title={t("skills.usage.tokenRowTitle", {
-                range:
-                  usageRange === "day"
-                    ? t("skills.usage.today")
-                    : t(
-                        usageWeekMode === "calendar_week"
-                          ? "skills.usage.calendarWeek"
-                          : "skills.usage.week",
-                      ),
-                value: skillTotalTokens.toLocaleString(),
-              })}
-            >
-              <Zap className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-              {formatTokens(skillTotalTokens)}
-            </Badge>
-          )}
-          {hasUpdate && (
-            <Badge
-              variant="outline"
-              className="shrink-0 text-[10px] px-1.5 py-0 h-4 border-amber-500 text-amber-600 dark:text-amber-400"
-            >
-              {t("skills.updateAvailable")}
-            </Badge>
-          )}
-        </div>
-        {skill.description && (
-          <SkillDescription
-            name={skill.name}
-            description={skill.description}
-            source={sourceLabel}
-            className="truncate"
-          />
-        )}
-      </div>
-
-      <SkillUsageTrend
-        records={usageRecords}
-        boundaries={usageBoundaries}
-        range={usageRange}
-        weekMode={usageWeekMode}
-        hoveredApp={hoveredApp}
-        status={usageStatus}
-        mode={usageMode}
-        docTokens={docTokens}
-      />
-
-      <AppToggleGroup
-        apps={skill.apps}
-        onToggle={(app, enabled) => onToggleApp(skill.id, app, enabled)}
-        appIds={appIds}
-        disabled={actionsDisabled}
-        usage={usageByApp}
-        hoveredApp={hoveredApp}
-        onAppHover={setHoveredApp}
-      />
-
-      <div
-        className="flex-shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
-        style={hasUpdate ? { opacity: 1 } : undefined}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          disabled={actionsDisabled}
-          onClick={onPreview}
-          title={t("skills.document.open", { name: skill.name })}
-          aria-label={t("skills.document.open", { name: skill.name })}
-        >
-          <Eye size={14} />
-        </Button>
-        {onDeployToProject && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            disabled={actionsDisabled}
-            onClick={onDeployToProject}
-            title={t("projects.deploySkill")}
-            aria-label={t("projects.deploySkill")}
-          >
-            <FolderGit2 size={14} />
-          </Button>
-        )}
-        {hasUpdate && onUpdate && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(
-              "h-7 w-7 hover:text-blue-500 hover:bg-blue-100 dark:hover:text-blue-400 dark:hover:bg-blue-500/10",
-              actionsDisabled && !isUpdating && "disabled:opacity-100",
-            )}
-            onClick={onUpdate}
-            disabled={actionsDisabled || isUpdating}
-            title={t("skills.update")}
-          >
-            {isUpdating ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <RefreshCw size={14} />
-            )}
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 hover:text-red-500 hover:bg-red-100 disabled:opacity-100 dark:hover:text-red-400 dark:hover:bg-red-500/10"
-          onClick={onUninstall}
-          disabled={actionsDisabled}
-          title={t("skills.uninstall")}
-        >
-          <Trash2 size={14} />
-        </Button>
-      </div>
-    </ListItemRow>
-  );
-};
-
-interface ImportSkillsDialogProps {
-  appIds: AppId[];
-  skills: Array<{
-    directory: string;
-    name: string;
-    description?: string;
-    foundIn: string[];
-    path: string;
-  }>;
-  isImporting: boolean;
-  onImport: (imports: ImportSkillSelection[]) => void;
-  onClose: () => void;
-}
-
-const CreateSkillDialog: React.FC<{
-  isCreating: boolean;
-  onCreate: (directory: string, description: string) => void;
-  onClose: () => void;
-}> = ({ isCreating, onCreate, onClose }) => {
-  const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const valid = /^[a-z0-9-]{1,64}$/.test(name);
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && !isCreating && onClose()}>
-      <DialogContent className="max-w-md" zIndex="alert">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid && !isCreating) onCreate(name, description);
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t("skills.create.title")}</DialogTitle>
-            <DialogDescription>
-              {t("skills.create.description")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 px-6 py-4">
-            <label className="block space-y-1 text-sm">
-              <span>{t("skills.create.name")}</span>
-              <Input
-                autoFocus
-                value={name}
-                placeholder="my-skill"
-                onChange={(event) => setName(event.target.value)}
-              />
-              <span className="block text-xs text-muted-foreground">
-                {t("skills.create.nameHint")}
-              </span>
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span>{t("skills.create.summary")}</span>
-              <ImeSafeInput
-                value={description}
-                onValueChange={setDescription}
-              />
-            </label>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isCreating}
-              onClick={onClose}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={!valid || isCreating}>
-              {t("skills.create.submit")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-};
-
-interface RestoreSkillsDialogProps {
-  backups: SkillBackupEntry[];
-  isDeleting: boolean;
-  isLoading: boolean;
-  isRestoring: boolean;
-  onDelete: (backup: SkillBackupEntry) => void;
-  onRestore: (backupId: string) => void;
-  onClose: () => void;
-  open: boolean;
-}
-
-const RestoreSkillsDialog: React.FC<RestoreSkillsDialogProps> = ({
-  backups,
-  isDeleting,
-  isLoading,
-  isRestoring,
-  onDelete,
-  onRestore,
-  onClose,
-  open,
-}) => {
-  const { t } = useTranslation();
-  const actionPending = isRestoring || isDeleting;
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => !nextOpen && !actionPending && onClose()}
-    >
-      <DialogContent
-        className="max-w-2xl max-h-[85vh] flex flex-col"
-        zIndex="alert"
-      >
-        <DialogHeader>
-          <DialogTitle>{t("skills.restoreFromBackup.title")}</DialogTitle>
-          <DialogDescription>
-            {t("skills.restoreFromBackup.description")}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto px-6 py-4">
-          {isLoading ? (
-            <div className="py-10 text-center text-sm text-muted-foreground">
-              {t("common.loading")}
-            </div>
-          ) : backups.length === 0 ? (
-            <div className="py-10 text-center text-sm text-muted-foreground">
-              {t("skills.restoreFromBackup.empty")}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {backups.map((backup) => (
-                <div
-                  key={backup.backupId}
-                  className="rounded-xl border border-border-default bg-background/70 p-4 shadow-sm"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <div className="font-medium text-sm text-foreground">
-                          {backup.skill.name}
-                        </div>
-                        <div className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                          {backup.skill.directory}
-                        </div>
-                      </div>
-                      {backup.skill.description && (
-                        <div className="mt-2 text-sm text-muted-foreground">
-                          {backup.skill.description}
-                        </div>
-                      )}
-                      <div className="mt-3 space-y-1.5 text-xs text-muted-foreground">
-                        <div>
-                          {t("skills.restoreFromBackup.createdAt")}:{" "}
-                          {formatSkillBackupDate(backup.createdAt)}
-                        </div>
-                        <div className="break-all" title={backup.backupPath}>
-                          {t("skills.restoreFromBackup.path")}:{" "}
-                          {backup.backupPath}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-2 sm:min-w-28">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => onRestore(backup.backupId)}
-                        disabled={isRestoring || isDeleting}
-                      >
-                        {isRestoring
-                          ? t("skills.restoreFromBackup.restoring")
-                          : t("skills.restoreFromBackup.restore")}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        onClick={() => onDelete(backup)}
-                        disabled={isRestoring || isDeleting}
-                      >
-                        {isDeleting
-                          ? t("skills.restoreFromBackup.deleting")
-                          : t("skills.restoreFromBackup.delete")}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={actionPending}
-          >
-            {t("common.close")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-};
-
-const ImportSkillsDialog: React.FC<ImportSkillsDialogProps> = ({
-  appIds,
-  skills,
-  isImporting,
-  onImport,
-  onClose,
-}) => {
-  const { t } = useTranslation();
-  const [selected, setSelected] = useState<Set<string>>(
-    new Set(skills.map((s) => s.directory)),
-  );
-  const [selectedApps, setSelectedApps] = useState<
-    Record<string, ImportSkillSelection["apps"]>
-  >(() =>
-    Object.fromEntries(
-      skills.map((skill) => [
-        skill.directory,
-        {
-          claude: skill.foundIn.includes("claude"),
-          codex: skill.foundIn.includes("codex"),
-          gemini: skill.foundIn.includes("gemini"),
-          grokbuild: skill.foundIn.includes("grokbuild"),
-          opencode: skill.foundIn.includes("opencode"),
-          openclaw: false,
-          hermes: skill.foundIn.includes("hermes"),
-          pi: false,
-          mcode: skill.foundIn.includes("mcode"),
-          dsh: skill.foundIn.includes("dsh"),
-        },
-      ]),
-    ),
-  );
-
-  const toggleSelect = (directory: string) => {
-    const newSelected = new Set(selected);
-    if (newSelected.has(directory)) {
-      newSelected.delete(directory);
-    } else {
-      newSelected.add(directory);
-    }
-    setSelected(newSelected);
-  };
-
-  const handleImport = () => {
-    onImport(
-      Array.from(selected).map((directory) => ({
-        directory,
-        apps: selectedApps[directory] ?? {
-          claude: false,
-          codex: false,
-          gemini: false,
-          grokbuild: false,
-          opencode: false,
-          openclaw: false,
-          hermes: false,
-          pi: false,
-          mcode: false,
-          dsh: false,
-        },
-      })),
-    );
-  };
-
-  return (
-    <TooltipProvider delayDuration={300}>
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-        <div className="bg-background rounded-xl p-6 max-w-lg w-full mx-4 shadow-xl max-h-[80vh] flex flex-col">
-          <h2 className="text-lg font-semibold mb-2">{t("skills.import")}</h2>
-          <p className="text-sm text-muted-foreground mb-4">
-            {t("skills.importDescription")}
-          </p>
-
-          <div className="flex-1 overflow-y-auto space-y-2 mb-4">
-            {skills.map((skill) => (
-              <div
-                key={skill.directory}
-                className="flex items-start gap-3 p-3 rounded-lg border hover:bg-muted"
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(skill.directory)}
-                  onChange={() => toggleSelect(skill.directory)}
-                  aria-label={skill.name}
-                  className="mt-1"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="font-medium">{skill.name}</div>
-                  {skill.description && (
-                    <div className="text-sm text-muted-foreground line-clamp-1">
-                      {skill.description}
-                    </div>
-                  )}
-                  <div className="mt-2">
-                    <AppToggleGroup
-                      apps={
-                        selectedApps[skill.directory] ?? {
-                          claude: false,
-                          codex: false,
-                          gemini: false,
-                          grokbuild: false,
-                          opencode: false,
-                          openclaw: false,
-                          hermes: false,
-                        }
-                      }
-                      onToggle={(app, enabled) => {
-                        setSelectedApps((prev) => ({
-                          ...prev,
-                          [skill.directory]: {
-                            ...(prev[skill.directory] ?? {
-                              claude: false,
-                              codex: false,
-                              gemini: false,
-                              grokbuild: false,
-                              opencode: false,
-                              openclaw: false,
-                              hermes: false,
-                            }),
-                            [app]: enabled,
-                          },
-                        }));
-                      }}
-                      appIds={appIds}
-                    />
-                  </div>
-                  <div
-                    className="text-xs text-muted-foreground/50 mt-1 truncate"
-                    title={skill.path}
-                  >
-                    {skill.path}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex justify-end gap-3">
-            <Button variant="outline" onClick={onClose} disabled={isImporting}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              onClick={handleImport}
-              disabled={selected.size === 0 || isImporting}
-            >
-              {t("skills.importSelected", { count: selected.size })}
-            </Button>
-          </div>
-        </div>
-      </div>
-    </TooltipProvider>
-  );
-};
 
 export default UnifiedSkillsPanel;

@@ -12,8 +12,18 @@ describe("SkillGroupSwitcher", () => {
     server.use(
       http.post("http://tauri.local/list_skill_groups", () =>
         HttpResponse.json([
-          { id: "a", name: "Group A", skills: ["local:a"] },
-          { id: "b", name: "Group B", skills: ["local:a"] },
+          {
+            id: "a",
+            name: "Group A",
+            skills: ["local:a"],
+            appSkills: { claude: ["local:a"], codex: ["local:a"] },
+          },
+          {
+            id: "b",
+            name: "Group B",
+            skills: ["local:a"],
+            appSkills: { claude: ["local:a"], codex: [] },
+          },
         ]),
       ),
       http.post("http://tauri.local/get_current_skill_group", () =>
@@ -41,7 +51,7 @@ describe("SkillGroupSwitcher", () => {
     });
     const view = render(
       <QueryClientProvider client={client}>
-        <SkillGroupSwitcher app="codex" />
+        <SkillGroupSwitcher />
       </QueryClientProvider>,
     );
     const trigger = await screen.findByRole("combobox", {
@@ -55,7 +65,7 @@ describe("SkillGroupSwitcher", () => {
     view.unmount();
     render(
       <QueryClientProvider client={client}>
-        <SkillGroupSwitcher app="codex" />
+        <SkillGroupSwitcher />
       </QueryClientProvider>,
     );
     expect(
@@ -67,7 +77,9 @@ describe("SkillGroupSwitcher", () => {
   it("does not guess a current group from the enabled set before one has been selected", async () => {
     server.use(
       http.post("http://tauri.local/list_skill_groups", () =>
-        HttpResponse.json([{ id: "a", name: "Group A", skills: [] }]),
+        HttpResponse.json([
+          { id: "a", name: "Group A", skills: [], appSkills: {} },
+        ]),
       ),
       http.post("http://tauri.local/get_current_skill_group", () =>
         HttpResponse.json(null),
@@ -78,7 +90,7 @@ describe("SkillGroupSwitcher", () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <SkillGroupSwitcher app="codex" />
+        <SkillGroupSwitcher />
       </QueryClientProvider>,
     );
     await waitFor(() =>
@@ -87,6 +99,94 @@ describe("SkillGroupSwitcher", () => {
     expect(
       screen.getByRole("combobox", { name: "skills.group.ariaLabel" }),
     ).toHaveTextContent("skills.group.none");
+    client.clear();
+  });
+
+  it("edits independent per-agent skill toggles in the manage dialog", async () => {
+    let savedAppSkills: Record<string, string[]> = {};
+    server.use(
+      http.post("http://tauri.local/list_skill_groups", () =>
+        HttpResponse.json([
+          {
+            id: "a",
+            name: "Frontend",
+            skills: ["local:a"],
+            appSkills: { claude: ["local:a"], codex: [] },
+          },
+        ]),
+      ),
+      http.post("http://tauri.local/get_current_skill_group", () =>
+        HttpResponse.json("a"),
+      ),
+      http.post("http://tauri.local/get_installed_skills", () =>
+        HttpResponse.json([
+          {
+            id: "local:a",
+            name: "Alpha",
+            directory: "alpha",
+            installedAt: 1,
+            updatedAt: 1,
+            apps: { claude: true, codex: false },
+          },
+          {
+            id: "local:b",
+            name: "Beta",
+            directory: "beta",
+            installedAt: 2,
+            updatedAt: 2,
+            apps: { claude: false, codex: true },
+          },
+        ]),
+      ),
+      http.post(
+        "http://tauri.local/update_skill_group_skills",
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            id: string;
+            appSkills: Record<string, string[]>;
+          };
+          savedAppSkills = body.appSkills;
+          return HttpResponse.json({
+            id: body.id,
+            name: "Frontend",
+            skills: ["local:a", "local:b"],
+            appSkills: body.appSkills,
+          });
+        },
+      ),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SkillGroupSwitcher appIds={["claude", "codex"]} />
+      </QueryClientProvider>,
+    );
+    const trigger = await screen.findByRole("combobox", {
+      name: "skills.group.ariaLabel",
+    });
+    await waitFor(() => expect(trigger).toHaveTextContent("Frontend"));
+    fireEvent.click(trigger);
+
+    fireEvent.click(await screen.findByText("skills.group.manage"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "skills.group.editMembers" }),
+    );
+
+    // Enable Beta ONLY for Codex (not Claude)
+    const codexButtons = await screen.findAllByRole("button", {
+      name: "Codex",
+    });
+    expect(codexButtons).toHaveLength(2);
+    // Alpha is index 0, Beta is index 1
+    fireEvent.click(codexButtons[1]);
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => {
+      expect(savedAppSkills.claude).toEqual(["local:a"]);
+      expect(savedAppSkills.codex).toEqual(["local:b"]);
+    });
     client.clear();
   });
 });

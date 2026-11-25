@@ -81,7 +81,7 @@ const SKILLS_PAGE_HEADER_ACTIONS: readonly SkillsPageHeaderAction[] = [
   },
   {
     key: "manage-repos",
-    sources: ["repos", "skillssh", "custom"],
+    sources: ["repos"],
     labelKey: "skills.repoManager",
     Icon: Settings,
     execute: (page) => page?.openRepoManager(),
@@ -306,6 +306,22 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
       return installedKeys.has(key);
     };
 
+    const filteredCustomRows = useMemo(() => {
+      if (filterStatus === "all") return customRows;
+      return customRows.filter((row) => {
+        const installed = Boolean(row.skill && isSkillsShInstalled(row.skill));
+        return filterStatus === "installed" ? installed : !installed;
+      });
+    }, [customRows, filterStatus, installedKeys]);
+
+    const filteredSkillsShItems = useMemo(() => {
+      if (filterStatus === "all") return skillsShItems;
+      return skillsShItems.filter((skill) => {
+        const installed = isSkillsShInstalled(skill);
+        return filterStatus === "installed" ? installed : !installed;
+      });
+    }, [skillsShItems, filterStatus, installedKeys]);
+
     useImperativeHandle(ref, () => ({
       refresh: () => {
         refetchDiscoverable();
@@ -404,6 +420,17 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
         toast.success(t("skills.repo.removeSuccess", { owner, name }), {
           closeButton: true,
         });
+      } catch (error) {
+        toast.error(t("common.error"), {
+          description: String(error),
+        });
+      }
+    };
+
+    const handleToggleRepo = async (repo: SkillRepo, enabled: boolean) => {
+      try {
+        await addRepoMutation.mutateAsync({ ...repo, enabled });
+        await refetchDiscoverable();
       } catch (error) {
         toast.error(t("common.error"), {
           description: String(error),
@@ -683,6 +710,44 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                       </button>
                     )}
                   </div>
+                  <Select
+                    value={filterStatus}
+                    onValueChange={(val) =>
+                      setFilterStatus(
+                        val as "all" | "installed" | "uninstalled",
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      aria-label={t("skills.filter.placeholder")}
+                      className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]"
+                    >
+                      <SelectValue
+                        placeholder={t("skills.filter.placeholder")}
+                        className="text-left"
+                      />
+                    </SelectTrigger>
+                    <SelectContent className="bg-card text-foreground shadow-lg">
+                      <SelectItem
+                        value="all"
+                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                      >
+                        {t("skills.filter.all")}
+                      </SelectItem>
+                      <SelectItem
+                        value="installed"
+                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                      >
+                        {t("skills.filter.installed")}
+                      </SelectItem>
+                      <SelectItem
+                        value="uninstalled"
+                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                      >
+                        {t("skills.filter.uninstalled")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                   <Button
                     variant="outline"
                     size="icon"
@@ -776,6 +841,44 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                       </button>
                     )}
                   </div>
+                  <Select
+                    value={filterStatus}
+                    onValueChange={(val) =>
+                      setFilterStatus(
+                        val as "all" | "installed" | "uninstalled",
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      aria-label={t("skills.filter.placeholder")}
+                      className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]"
+                    >
+                      <SelectValue
+                        placeholder={t("skills.filter.placeholder")}
+                        className="text-left"
+                      />
+                    </SelectTrigger>
+                    <SelectContent className="bg-card text-foreground shadow-lg">
+                      <SelectItem
+                        value="all"
+                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                      >
+                        {t("skills.filter.all")}
+                      </SelectItem>
+                      <SelectItem
+                        value="installed"
+                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                      >
+                        {t("skills.filter.installed")}
+                      </SelectItem>
+                      <SelectItem
+                        value="uninstalled"
+                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                      >
+                        {t("skills.filter.uninstalled")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                   <Button
                     type="button"
                     variant="outline"
@@ -858,15 +961,15 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                         : t("skills.custom.backToLatest", "切回最新")}
                     </Button>
                   </div>
-                ) : customRows.length === 0 ? (
+                ) : filteredCustomRows.length === 0 ? (
                   <div className="flex h-48 items-center justify-center text-muted-foreground">
-                    {searchQuery.trim()
+                    {searchQuery.trim() || filterStatus !== "all"
                       ? t("skills.noResults")
                       : t("skills.custom.empty", "此榜单暂无数据")}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                    {customRows.map((row) => (
+                    {filteredCustomRows.map((row) => (
                       <SkillCard
                         key={row.key}
                         skill={{
@@ -979,23 +1082,25 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                     </div>
                     <SkillGridSkeleton />
                   </div>
-                ) : skillsShItems.length === 0 && !skillsShError ? (
+                ) : filteredSkillsShItems.length === 0 && !skillsShError ? (
                   <div className="flex flex-col items-center justify-center h-48 text-center">
                     <p className="text-lg font-medium text-foreground">
-                      {t(
-                        browsingLeaderboard
-                          ? "skills.skillssh.leaderboardEmpty"
-                          : "skills.skillssh.noResults",
-                        {
-                          query: skillsShQuery,
-                        },
-                      )}
+                      {filterStatus !== "all" && skillsShItems.length > 0
+                        ? t("skills.noResults")
+                        : t(
+                            browsingLeaderboard
+                              ? "skills.skillssh.leaderboardEmpty"
+                              : "skills.skillssh.noResults",
+                            {
+                              query: skillsShQuery,
+                            },
+                          )}
                     </p>
                   </div>
                 ) : (
                   <>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                      {skillsShItems.map((skill) => {
+                      {filteredSkillsShItems.map((skill) => {
                         const installed = isSkillsShInstalled(skill);
                         return (
                           <SkillCard
@@ -1050,6 +1155,7 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
             skills={skills}
             onAdd={handleAddRepo}
             onRemove={handleRemoveRepo}
+            onToggle={handleToggleRepo}
             onClose={() => setRepoManagerOpen(false)}
           />
         )}

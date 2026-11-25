@@ -198,7 +198,6 @@ const PLATFORM_STYLES: Record<string, string> = {
 interface SkillCardProps {
   skill: SkillCardSkill;
   onInstall: (key: string) => Promise<void>;
-  onUninstall?: (key: string) => Promise<void>;
   installs?: number;
   ranking?: SkillCardRanking;
   viewOnly?: boolean;

@@ -267,7 +267,7 @@ describe("App integration with MSW", () => {
     expect(skillsPanelMocks.checkUpdates).toHaveBeenCalledTimes(1);
   });
 
-  it("applies a skill group to the viewed app from the Skills page", async () => {
+  it("applies a skill group across all agents from the Skills page", async () => {
     const skill = (id: string, pi: boolean) => ({
       id,
       name: id,
@@ -275,7 +275,7 @@ describe("App integration with MSW", () => {
       apps: { claude: false, codex: false, pi },
       installedAt: 1,
     });
-    const applied: unknown[] = [];
+    const applied: Array<{ id: string; app?: string }> = [];
     let currentGroup = "fe";
     let profileCalls = 0;
     server.use(
@@ -284,15 +284,25 @@ describe("App integration with MSW", () => {
       ),
       http.post("http://tauri.local/list_skill_groups", () =>
         HttpResponse.json([
-          { id: "fe", name: "Frontend", skills: ["local:a"] },
-          { id: "docs", name: "Docs", skills: ["local:b", "local:gone"] },
+          {
+            id: "fe",
+            name: "Frontend",
+            skills: ["local:a"],
+            appSkills: { claude: ["local:a"], pi: ["local:a"] },
+          },
+          {
+            id: "docs",
+            name: "Docs",
+            skills: ["local:b", "local:gone"],
+            appSkills: { claude: ["local:b"], pi: ["local:b", "local:gone"] },
+          },
         ]),
       ),
       http.post("http://tauri.local/get_installed_skills", () =>
         HttpResponse.json([skill("local:a", true), skill("local:b", false)]),
       ),
       http.post("http://tauri.local/apply_skill_group", async ({ request }) => {
-        const body = (await request.json()) as { id: string; app: string };
+        const body = (await request.json()) as { id: string; app?: string };
         applied.push(body);
         currentGroup = body.id;
         return HttpResponse.json([]);
@@ -303,20 +313,18 @@ describe("App integration with MSW", () => {
       }),
     );
     localStorage.setItem("mskills-last-view", "skills");
-    localStorage.setItem("mskills-last-app", "pi");
     renderApp(App);
 
     const trigger = await screen.findByRole("combobox", {
       name: "skills.group.ariaLabel",
     });
     expect(trigger).toHaveAttribute("title", "skills.group.tooltip");
-    // pi 当前启用的 Skill 集合与「Frontend」一致
     await waitFor(() => expect(trigger).toHaveTextContent("Frontend"));
 
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByText("Docs"));
 
-    await waitFor(() => expect(applied).toEqual([{ id: "docs", app: "pi" }]));
+    await waitFor(() => expect(applied).toEqual([{ id: "docs" }]));
     await waitFor(() => expect(trigger).toHaveTextContent("Docs"));
     expect(profileCalls).toBe(0);
   });

@@ -456,6 +456,20 @@ export function useRemoveSkillRepo() {
 }
 
 /**
+ * 切换仓库启用状态
+ */
+export function useToggleSkillRepo() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: skillsApi.addRepo,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
+      queryClient.invalidateQueries({ queryKey: ["skills", "discoverable"] });
+    },
+  });
+}
+
+/**
  * 从 ZIP 文件安装 Skills
  * 成功后先合并缓存，并在结束后刷新权威列表
  */

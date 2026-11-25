@@ -21,4 +21,4 @@ pub use config::ConfigService;
 pub use mcp::McpService;
 pub use prompt::PromptService;
 #[allow(unused_imports)]
-pub use skill::{DiscoverableSkill, Skill, SkillRepo, SkillService};
+pub use skill::{DiscoverableSkill, SkillRepo, SkillService};

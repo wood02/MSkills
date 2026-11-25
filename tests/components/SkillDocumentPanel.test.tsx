@@ -309,6 +309,17 @@ describe("SkillDocumentPanel", () => {
       ),
     );
   });
+
+  it("opens the skill folder from the document panel path bar", async () => {
+    const openFolderSpy = vi
+      .spyOn(skillsApi, "openFolder")
+      .mockResolvedValue(true);
+    const user = userEvent.setup();
+    renderPanel();
+    await screen.findByRole("heading", { name: "Original" });
+    await user.click(screen.getByRole("button", { name: "skills.openFolder" }));
+    expect(openFolderSpy).toHaveBeenCalledWith(skill.id);
+  });
 });
 
 describe("SkillMarkdownPreview", () => {

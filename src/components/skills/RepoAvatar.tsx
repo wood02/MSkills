@@ -1,10 +1,11 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Sparkles } from "lucide-react";
 
 interface RepoAvatarProps {
   owner?: string;
   name?: string;
+  size?: "md" | "xs";
   className?: string;
 }
 
@@ -52,6 +53,7 @@ function getInitials(owner?: string, name?: string): string {
 export const RepoAvatar = memo(function RepoAvatar({
   owner,
   name,
+  size = "md",
   className,
 }: RepoAvatarProps) {
   const [imgError, setImgError] = useState(false);
@@ -68,25 +70,43 @@ export const RepoAvatar = memo(function RepoAvatar({
     ? `https://github.com/${cleanOwner}.png?size=80&v=${dayBucket}`
     : null;
 
+  useEffect(() => {
+    setImgError(false);
+    setLoaded(false);
+  }, [avatarUrl]);
+
   const initials = getInitials(cleanOwner, name);
   const themeClass = getFallbackTheme(cleanOwner || name || "skills");
+  const isCompact = size === "xs";
+
+  const containerClass = isCompact
+    ? "relative flex h-[18px] w-[18px] shrink-0 select-none items-center justify-center overflow-hidden rounded-[5px] border border-border/60 bg-muted/40"
+    : "relative flex h-10 w-10 shrink-0 select-none items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-muted/40 shadow-sm transition-all duration-200 group-hover:scale-105 group-hover:shadow";
+
+  const fallbackClass = cn(
+    "flex h-full w-full items-center justify-center font-bold",
+    isCompact
+      ? "text-[8.5px] font-semibold leading-none tracking-tight before:content-[attr(data-initials)]"
+      : "text-xs tracking-wider",
+    themeClass,
+  );
 
   if (!avatarUrl || imgError) {
     return (
       <div
-        className={cn(
-          "relative flex h-10 w-10 shrink-0 select-none items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-muted/40 shadow-sm transition-all duration-200 group-hover:scale-105 group-hover:shadow",
-          className,
-        )}
+        className={cn(containerClass, className)}
+        aria-hidden={isCompact || undefined}
       >
         <div
-          className={cn(
-            "flex h-full w-full items-center justify-center font-bold text-xs tracking-wider",
-            themeClass,
-          )}
-          title={cleanOwner || name}
+          className={fallbackClass}
+          data-initials={isCompact ? initials : undefined}
+          title={isCompact ? undefined : cleanOwner || name}
         >
-          {initials ? initials : <Sparkles className="h-4 w-4" />}
+          {isCompact ? null : initials ? (
+            initials
+          ) : (
+            <Sparkles className="h-4 w-4" />
+          )}
         </div>
       </div>
     );
@@ -94,25 +114,21 @@ export const RepoAvatar = memo(function RepoAvatar({
 
   return (
     <div
-      className={cn(
-        "relative flex h-10 w-10 shrink-0 select-none items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-muted/40 shadow-sm transition-all duration-200 group-hover:scale-105 group-hover:shadow",
-        className,
-      )}
+      className={cn(containerClass, className)}
+      aria-hidden={isCompact || undefined}
     >
       {/* 未完成加载前的平滑骨架占位 */}
       {!loaded && (
         <div
-          className={cn(
-            "absolute inset-0 flex h-full w-full items-center justify-center font-bold text-xs tracking-wider",
-            themeClass,
-          )}
+          className={cn("absolute inset-0", fallbackClass)}
+          data-initials={isCompact ? initials : undefined}
         >
-          {initials}
+          {isCompact ? null : initials}
         </div>
       )}
       <img
         src={avatarUrl}
-        alt={cleanOwner || name || "skill avatar"}
+        alt={isCompact ? "" : cleanOwner || name || "skill avatar"}
         loading="lazy"
         decoding="async"
         onLoad={() => setLoaded(true)}
