@@ -228,7 +228,7 @@ pub(crate) fn validate_manifest_compat(
     manifest: &SyncManifest,
     layout: RemoteLayout,
 ) -> Result<(), AppError> {
-    if manifest.format != PROTOCOL_FORMAT && manifest.format != crate::compat::LEGACY_SYNC_FORMAT {
+    if manifest.format != PROTOCOL_FORMAT {
         return Err(localized(
             "sync.manifest_format_incompatible",
             format!("远端 manifest 格式不兼容: {}", manifest.format),
@@ -435,7 +435,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 pub(crate) fn detect_system_device_name() -> Option<String> {
     let env_name = ["MSKILLS_DEVICE_NAME", "COMPUTERNAME", "HOSTNAME"]
         .iter()
-        .filter_map(|key| crate::compat::env_var(key).ok())
+        .filter_map(|key| std::env::var(key).ok())
         .find_map(|value| normalize_device_name(&value));
 
     if env_name.is_some() {
@@ -630,19 +630,6 @@ mod tests {
             artifacts,
             snapshot_id: "snap-1".to_string(),
         }
-    }
-
-    #[test]
-    fn legacy_brand_manifest_is_accepted_without_relaxing_version_checks() {
-        let legacy = manifest_with(
-            crate::compat::LEGACY_SYNC_FORMAT,
-            PROTOCOL_VERSION,
-            Some(DB_COMPAT_VERSION),
-        );
-        assert!(validate_manifest_compat(&legacy, RemoteLayout::Current).is_ok());
-        let mut too_new = legacy;
-        too_new.version += 1;
-        assert!(validate_manifest_compat(&too_new, RemoteLayout::Current).is_err());
     }
 
     #[test]

@@ -1,6 +1,33 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type ResourceType = "prompt" | "mcp" | "skill";
+export type ResourceType = "prompt" | "mcp" | "skill" | "bundle";
+export type McpConflictPolicy = "skip" | "merge" | "overwrite";
+
+export interface BundleSkillItem {
+  name?: string;
+  repo: string;
+  directory: string;
+  branch?: string;
+  description?: string;
+}
+
+export interface BundlePromptItem {
+  name: string;
+  app: string;
+  content: string;
+  description?: string;
+  enabled?: boolean;
+}
+
+export interface BundleImportPayload {
+  version?: number;
+  note?: string;
+  skills: BundleSkillItem[];
+  mcps: Record<string, Record<string, unknown>>;
+  prompts: BundlePromptItem[];
+  apps?: string;
+  installSkills?: boolean;
+}
 
 export interface DeepLinkImportRequest {
   version: string;
@@ -11,39 +38,66 @@ export interface DeepLinkImportRequest {
     | "claude"
     | "codex"
     | "gemini"
+    | "antigravity"
     | "grokbuild"
     | "opencode"
     | "openclaw"
     | "hermes"
-    | "pi";
+    | "pi"
+    | "mcode"
+    | "dsh";
   name?: string;
   enabled?: boolean;
+  note?: string;
 
   // Prompt fields
   content?: string;
   description?: string;
 
-  // MCP fields
+  // MCP / Skill target apps & conflict resolution
   apps?: string; // Comma-separated application IDs
+  conflictPolicies?: Record<string, McpConflictPolicy>;
 
   // Skill fields
   repo?: string;
   directory?: string;
   branch?: string;
+  install?: boolean;
 
   // Config file fields
   config?: string;
   configFormat?: string;
   configUrl?: string;
+
+  // Multi-category bundle payload
+  bundle?: BundleImportPayload;
 }
 
 export interface McpImportResult {
   importedCount: number;
   importedIds: string[];
+  skippedIds?: string[];
   failed: Array<{
     id: string;
     error: string;
   }>;
+}
+
+export interface BundleItemError {
+  id: string;
+  error: string;
+}
+
+export interface BundleImportResult {
+  type: "bundle";
+  skillsInstalled: string[];
+  skillsReposAdded: string[];
+  skillsFailed: BundleItemError[];
+  mcpImported: string[];
+  mcpSkipped: string[];
+  mcpFailed: BundleItemError[];
+  promptsImported: string[];
+  promptsFailed: BundleItemError[];
 }
 
 export type ImportResult =
@@ -52,9 +106,16 @@ export type ImportResult =
       type: "mcp";
       importedCount: number;
       importedIds: string[];
+      skippedIds?: string[];
       failed: Array<{ id: string; error: string }>;
     }
-  | { type: "skill"; key: string };
+  | {
+      type: "skill";
+      key: string;
+      installed?: boolean;
+      installedId?: string | null;
+    }
+  | BundleImportResult;
 
 export const deeplinkApi = {
   /**

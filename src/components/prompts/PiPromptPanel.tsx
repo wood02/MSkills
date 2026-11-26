@@ -168,6 +168,7 @@ const PiPromptPanel = React.forwardRef<PiPromptPanelHandle, PiPromptPanelProps>(
             className="m-0 min-h-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col"
           >
             <PromptLibrary
+              appId="pi"
               prompts={prompts}
               loading={loading}
               searchQuery={searchQuery}

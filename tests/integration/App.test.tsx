@@ -139,6 +139,46 @@ describe("App integration with MSW", () => {
     localStorage.removeItem("mskills-last-app");
   });
 
+  it("opens local sharing in Skills and locks the other tabs until the basket closes", async () => {
+    setSettings({ firstRunNoticeConfirmed: true });
+    const user = userEvent.setup();
+    renderApp(App);
+    await screen.findByTestId("unified-skills-panel");
+    const mcpTab = screen.getByRole("button", { name: "mcp.title" });
+    await user.click(mcpTab);
+    expect(mcpTab).toHaveAttribute("aria-current", "page");
+
+    const share = screen.getByRole("button", { name: "share.toolbarShare" });
+    await user.click(share);
+    const localShare = screen.getByRole("button", {
+      name: "share.toolbarLocalShare",
+    });
+    expect(
+      screen.getByRole("button", { name: "share.toolbarLinkShare" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "share.toolbarImport" }),
+    ).toBeInTheDocument();
+    await user.click(localShare);
+
+    expect(
+      await screen.findByTestId("unified-skills-panel"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("complementary", { name: "share.localBasketTitle" }),
+    ).toBeInTheDocument();
+    expect(mcpTab).toBeDisabled();
+    expect(screen.getByRole("button", { name: "prompts.manage" })).toBeDisabled();
+
+    await user.click(share);
+    expect(mcpTab).toBeEnabled();
+    await user.click(share);
+    await user.click(
+      screen.getByRole("button", { name: "share.toolbarImport" }),
+    );
+    expect(await screen.findByText("share.pasteImportTitle")).toBeInTheDocument();
+  });
+
   it("shows toast when auto sync fails in background", async () => {
     renderApp(App);
 

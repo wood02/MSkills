@@ -1,5 +1,4 @@
 import React from "react";
-import { migrateLegacyStorage } from "./lib/legacyStorage";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { DatabaseUpgrade } from "./components/DatabaseUpgrade";
@@ -23,12 +22,6 @@ import {
 import { initializeWindowActivity } from "@/lib/windowActivity";
 
 installGlobalErrorHandlers();
-
-try {
-  migrateLegacyStorage(localStorage);
-} catch (error) {
-  reportFrontendError("legacy_preferences", error);
-}
 
 // 根据平台添加 body class，便于平台特定样式
 try {

@@ -17,3 +17,20 @@ export async function copyText(text: string): Promise<void> {
     }
   }
 }
+
+export async function readClipboardText(): Promise<string | null> {
+  try {
+    const text = await invoke<string | null>("read_text_from_clipboard");
+    return typeof text === "string" ? text : null;
+  } catch {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        return typeof text === "string" ? text : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+}

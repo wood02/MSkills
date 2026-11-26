@@ -8,7 +8,6 @@ mod claude_plugin;
 mod codex_config;
 mod codex_state_db;
 mod commands;
-mod compat;
 mod config;
 mod database;
 mod deeplink;
@@ -205,7 +204,7 @@ fn handle_deeplink_url(
     focus_main_window: bool,
     source: &str,
 ) -> bool {
-    if !compat::is_deeplink(url_str) {
+    if !crate::deeplink::is_deeplink_url(url_str) {
         return false;
     }
 
@@ -416,10 +415,6 @@ pub fn run() {
 
             // 预先刷新 Store 覆盖配置，确保后续路径读取正确（日志/数据库等）
             app_store::refresh_app_config_dir_override(app.handle());
-            if app_store::get_app_config_dir_override().is_none() {
-                compat::migrate_default_directory(&config::get_home_dir())?;
-            }
-            compat::database_path(&config::get_app_config_dir())?;
             panic_hook::init_app_config_dir(crate::config::get_app_config_dir());
 
             // 初始化日志（输出到 <app_config_dir>/logs/mskills.log）
@@ -484,7 +479,7 @@ pub fn run() {
 
             // 初始化数据库
             let app_config_dir = crate::config::get_app_config_dir();
-            let db_path = compat::database_path(&app_config_dir)?;
+            let db_path = app_config_dir.join("mskills.db");
             let json_path = app_config_dir.join("config.json");
 
             // 检查是否需要从 config.json 迁移到 SQLite
@@ -623,20 +618,6 @@ pub fn run() {
                     crate::services::project::journal::recover_pending_operations(&app_state.db)
                 {
                     log::error!("启动恢复未完成 Skill 操作日志失败: {error}");
-                }
-            }
-            let legacy_links_pending = config::get_app_config_dir().join(".legacy-skill-links-pending");
-            if legacy_links_pending.exists() {
-                if let Err(error) = SkillService::migrate_legacy_skill_links(&app_state.db) {
-                    log::error!("迁移旧技能链接失败，原始目录仍保留: {error}");
-                    crate::init_status::set_skills_migration_error(error.to_string());
-                } else {
-                    std::fs::remove_file(&legacy_links_pending)?;
-                }
-            }
-            if settings::get_settings().launch_on_startup {
-                if let Err(error) = auto_launch::migrate_legacy_auto_launch() {
-                    log::warn!("迁移启动项失败: {error}");
                 }
             }
 
@@ -807,12 +788,6 @@ pub fn run() {
                         }
                     } else {
                         log::info!("⊘ Deep link handler already exists, skipping registration");
-                    }
-                    // Existing MSkills handlers may predate the legacy-scheme alias.
-                    if !app.deep_link().is_registered("ccswitch").unwrap_or(true) {
-                        if let Err(error) = app.deep_link().register("ccswitch") {
-                            log::warn!("注册兼容深链接协议失败: {error}");
-                        }
                     }
                 }
 
@@ -1011,6 +986,7 @@ pub fn run() {
             commands::check_for_updates,
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
+            commands::read_text_from_clipboard,
             commands::get_claude_plugin_status,
             commands::read_claude_plugin_config,
             commands::is_claude_plugin_applied,
@@ -1123,6 +1099,7 @@ pub fn run() {
             commands::get_skill_repos,
             commands::add_skill_repo,
             commands::remove_skill_repo,
+            commands::export_local_skills_zip,
             commands::install_skills_from_zip,
             // Project Workspace & Rules management (P2.1 & P2.2)
             commands::pick_project_directory,
@@ -1264,7 +1241,7 @@ pub fn run() {
                             url_for_log(&url_str)
                         );
 
-                        if compat::is_deeplink(&url_str) {
+                        if crate::deeplink::is_deeplink_url(&url_str) {
                             if crate::lightweight::is_lightweight_mode() {
                                 if let Err(e) = crate::lightweight::exit_lightweight_mode(app_handle)
                                 {

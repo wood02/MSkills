@@ -48,7 +48,25 @@ pub fn import_prompt_from_deeplink(
     let content = String::from_utf8(content)
         .map_err(|e| AppError::InvalidInput(format!("Invalid UTF-8 in content: {e}")))?;
 
-    // Generate ID
+    let should_enable = request.enabled.unwrap_or(false);
+    import_single_prompt(
+        state,
+        app_type,
+        name,
+        content,
+        request.description,
+        should_enable,
+    )
+}
+
+pub(crate) fn import_single_prompt(
+    state: &AppState,
+    app_type: AppType,
+    name: String,
+    content: String,
+    description: Option<String>,
+    should_enable: bool,
+) -> Result<String, AppError> {
     let timestamp = chrono::Utc::now().timestamp_millis();
     let sanitized_name = name
         .chars()
@@ -57,30 +75,30 @@ pub fn import_prompt_from_deeplink(
         .to_lowercase();
     let id = format!("{sanitized_name}-{timestamp}");
 
-    // Check if we should enable this prompt
-    let should_enable = request.enabled.unwrap_or(false);
-
-    // Create Prompt (initially disabled)
     let prompt = Prompt {
         id: id.clone(),
         name: name.clone(),
         content,
-        description: request.description,
+        description,
         enabled: false, // Always start as disabled, will be enabled later if needed
         sort_order: None,
         created_at: Some(timestamp),
         updated_at: Some(timestamp),
     };
 
-    // Save using PromptService
     PromptService::upsert_prompt(state, app_type.clone(), &id, prompt)?;
 
-    // If enabled flag is set, enable this prompt (which will disable others)
     if should_enable {
-        PromptService::enable_prompt(state, app_type, &id)?;
-        log::info!("Successfully imported and enabled prompt '{name}' for {app_str}");
+        PromptService::enable_prompt(state, app_type.clone(), &id)?;
+        log::info!(
+            "Successfully imported and enabled prompt '{name}' for {}",
+            app_type.as_str()
+        );
     } else {
-        log::info!("Successfully imported prompt '{name}' for {app_str} (disabled)");
+        log::info!(
+            "Successfully imported prompt '{name}' for {} (disabled)",
+            app_type.as_str()
+        );
     }
 
     Ok(id)

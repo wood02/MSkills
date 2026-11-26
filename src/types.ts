@@ -2,7 +2,7 @@
 export type SkillSyncMethod = "auto" | "symlink" | "copy";
 
 // Skill 存储位置
-export type SkillStorageLocation = "cc_switch" | "unified";
+export type SkillStorageLocation = "mskills" | "unified";
 
 // Skills 周统计口径：rolling_7d（滚动近 7 天）| calendar_week（本周自然周）
 export type SkillUsageWeekMode = "rolling_7d" | "calendar_week";

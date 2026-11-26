@@ -99,7 +99,7 @@ export function SkillStorageLocationSettings({
             ariaLabel={t("settings.skillStorage.title")}
             options={[
               {
-                value: "cc_switch",
+                value: "mskills",
                 label: t("settings.skillStorage.mskills"),
                 disabled: isMigrating,
               },

@@ -1,6 +1,8 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Sparkles } from "lucide-react";
+
+const loadedAvatarUrls = new Set<string>();
 
 interface RepoAvatarProps {
   owner?: string;
@@ -56,9 +58,6 @@ export const RepoAvatar = memo(function RepoAvatar({
   size = "md",
   className,
 }: RepoAvatarProps) {
-  const [imgError, setImgError] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
   // 24小时版本桶：同一天内 URL 完全一致，强命中浏览器磁盘缓存；满 1 天版本号自增，自动拉取最新头像
   const dayBucket = useMemo(
     () => Math.floor(Date.now() / (24 * 60 * 60 * 1000)),
@@ -70,8 +69,25 @@ export const RepoAvatar = memo(function RepoAvatar({
     ? `https://github.com/${cleanOwner}.png?size=80&v=${dayBucket}`
     : null;
 
+  const isCached = Boolean(avatarUrl && loadedAvatarUrls.has(avatarUrl));
+  const [imgError, setImgError] = useState(false);
+  const [loaded, setLoaded] = useState(isCached);
+  const imgRef = useRef<HTMLImageElement>(null);
+
   useEffect(() => {
     setImgError(false);
+    if (avatarUrl && loadedAvatarUrls.has(avatarUrl)) {
+      setLoaded(true);
+      return;
+    }
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      if (avatarUrl) {
+        loadedAvatarUrls.add(avatarUrl);
+      }
+      setLoaded(true);
+      return;
+    }
     setLoaded(false);
   }, [avatarUrl]);
 
@@ -127,14 +143,21 @@ export const RepoAvatar = memo(function RepoAvatar({
         </div>
       )}
       <img
+        ref={imgRef}
         src={avatarUrl}
         alt={isCompact ? "" : cleanOwner || name || "skill avatar"}
-        loading="lazy"
+        loading={isCompact || isCached ? "eager" : "lazy"}
         decoding="async"
-        onLoad={() => setLoaded(true)}
+        onLoad={() => {
+          if (avatarUrl) {
+            loadedAvatarUrls.add(avatarUrl);
+          }
+          setLoaded(true);
+        }}
         onError={() => setImgError(true)}
         className={cn(
-          "h-full w-full object-cover transition-opacity duration-200",
+          "h-full w-full object-cover",
+          !isCached && "transition-opacity duration-200",
           loaded ? "opacity-100" : "opacity-0",
         )}
       />

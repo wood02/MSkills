@@ -91,7 +91,7 @@ impl Database {
     ///
     /// 数据库文件位于 `~/.mskills/mskills.db`
     pub fn init() -> Result<Self, AppError> {
-        let db_path = crate::compat::database_path(&get_app_config_dir())?;
+        let db_path = get_app_config_dir().join("mskills.db");
         let db_exists = db_path.exists();
 
         // 确保父目录存在

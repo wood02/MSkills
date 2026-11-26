@@ -103,7 +103,7 @@ const SYNC_PRESERVE_TABLES: &[&str] = &[
 ];
 
 /// Legacy/removed tables that must never be exported/synced and whose SQL statements
-/// are automatically ignored when importing old MSkills / CC-Switch SQL backups.
+/// are automatically ignored when importing old MSkills SQL backups.
 const DEPRECATED_TABLES: &[&str] = &[
     "providers",
     "provider_endpoints",
@@ -433,9 +433,7 @@ impl Database {
 
     fn validate_mskills_sql_export(sql: &str) -> Result<(), AppError> {
         let trimmed = sql.trim_start();
-        if trimmed.starts_with(MSKILLS_SQL_EXPORT_HEADER)
-            || trimmed.starts_with(crate::compat::LEGACY_SQL_HEADER)
-        {
+        if trimmed.starts_with(MSKILLS_SQL_EXPORT_HEADER) {
             return Ok(());
         }
 
@@ -1017,8 +1015,8 @@ impl Database {
             .any(|prefix| lower.starts_with(prefix))
     }
 
-    /// Filter out SQL statements targeting deprecated tables so legacy MSkills /
-    /// CC-Switch SQL backups restore retained tables cleanly without errors.
+    /// Filter out SQL statements targeting deprecated tables so legacy MSkills
+    /// SQL backups restore retained tables cleanly without errors.
     fn filter_deprecated_sql_statements(sql: &str) -> String {
         let mut filtered = String::with_capacity(sql.len());
         for stmt in Self::split_sql_statements(sql) {
@@ -1870,8 +1868,7 @@ mod tests {
     use serial_test::serial;
 
     #[test]
-    fn legacy_sql_headers_remain_valid_and_new_exports_use_mskills() {
-        assert!(Database::validate_mskills_sql_export("-- CC Switch SQLite 导出\n").is_ok());
+    fn only_mskills_sql_headers_are_valid() {
         assert!(Database::validate_mskills_sql_export("-- MSkills SQLite 导出\n").is_ok());
         assert!(Database::validate_mskills_sql_export("-- arbitrary SQL\n").is_err());
         let db = Database::memory().unwrap();

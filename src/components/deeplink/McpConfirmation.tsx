@@ -1,6 +1,15 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { DeepLinkImportRequest } from "../../lib/api/deeplink";
+import { Info } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { APP_ICON_MAP, MCP_APP_IDS, type McpAppId } from "@/config/appConfig";
+import { mcpApi } from "@/lib/api/mcp";
+import type { McpServerSpec, McpServersMap } from "@/types";
+import {
+  DeepLinkImportRequest,
+  type McpConflictPolicy,
+} from "../../lib/api/deeplink";
 import { decodeBase64Utf8 } from "../../lib/utils/base64";
 import {
   classifyCommand,
@@ -10,33 +19,135 @@ import {
   riskI18nKey,
   type RiskKind,
 } from "@/utils/deeplinkRisk";
+import {
+  applyMcpPlaceholders,
+  encodeBase64Utf8,
+  extractMcpPlaceholders,
+} from "@/utils/shareLink";
+import { cn } from "@/lib/utils";
+
+function parseMcpAppsList(raw?: string): McpAppId[] {
+  if (!raw) return ["claude"];
+  const valid = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s): s is McpAppId => (MCP_APP_IDS as string[]).includes(s));
+  return valid.length > 0 ? valid : ["claude"];
+}
 
 export function McpConfirmation({
   request,
+  onChange,
 }: {
   request: DeepLinkImportRequest;
+  onChange?: (next: DeepLinkImportRequest) => void;
 }) {
   const { t } = useTranslation();
+  const [existingMcps, setExistingMcps] = useState<McpServersMap>({});
 
-  const mcpServers = useMemo(() => {
+  useEffect(() => {
+    let active = true;
+    mcpApi
+      .getAllServers()
+      .then((map) => {
+        if (active && map) setExistingMcps(map);
+      })
+      .catch(() => {
+        // Safe fallback in test environments without Tauri IPC
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const initialMcpServers = useMemo(() => {
     if (!request.config) return null;
     try {
       const decoded = decodeBase64Utf8(request.config);
       const parsed = JSON.parse(decoded);
-      return parsed.mcpServers || {};
+      return (parsed.mcpServers || {}) as Record<string, McpServerSpec>;
     } catch (e) {
       console.error("Failed to parse MCP config:", e);
       return null;
     }
+    // Only decode from initial request snapshot when config identity changes externally
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.config]);
 
-  const targetApps = request.apps?.split(",") || [];
+  const [selectedApps, setSelectedApps] = useState<McpAppId[]>(() =>
+    parseMcpAppsList(request.apps),
+  );
+  const [conflictPolicies, setConflictPolicies] = useState<
+    Record<string, McpConflictPolicy>
+  >(() => request.conflictPolicies ?? {});
+  const [placeholderValues, setPlaceholderValues] = useState<
+    Record<string, string>
+  >({});
+
+  // Keep selectedApps synced if a fresh request arrives
+  useEffect(() => {
+    setSelectedApps(parseMcpAppsList(request.apps));
+    setConflictPolicies(request.conflictPolicies ?? {});
+    setPlaceholderValues({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.version, request.resource]);
+
+  const mcpServers = initialMcpServers;
+
+  useEffect(() => {
+    if (!onChange || !mcpServers) return;
+
+    const nextPolicies: Record<string, McpConflictPolicy> = {};
+    const nextServers: Record<string, McpServerSpec> = {};
+
+    for (const [id, spec] of Object.entries(mcpServers)) {
+      const hasConflict = Boolean(existingMcps[id]);
+      const policy = hasConflict
+        ? (conflictPolicies[id] ?? "merge")
+        : "overwrite";
+      if (hasConflict) {
+        nextPolicies[id] = policy;
+      }
+      nextServers[id] =
+        policy === "overwrite"
+          ? applyMcpPlaceholders(id, spec ?? {}, placeholderValues)
+          : (spec ?? {});
+    }
+
+    const nextApps = selectedApps.join(",");
+    const nextConfig = encodeBase64Utf8(
+      JSON.stringify({ mcpServers: nextServers }),
+    );
+
+    if (
+      nextApps !== (request.apps ?? "") ||
+      nextConfig !== (request.config ?? "") ||
+      JSON.stringify(nextPolicies) !==
+        JSON.stringify(request.conflictPolicies ?? {})
+    ) {
+      onChange({
+        ...request,
+        apps: nextApps,
+        config: nextConfig,
+        conflictPolicies: nextPolicies,
+      });
+    }
+  }, [
+    selectedApps,
+    conflictPolicies,
+    placeholderValues,
+    existingMcps,
+    mcpServers,
+    onChange,
+    request,
+  ]);
+
   const serverCount = Object.keys(mcpServers || {}).length;
 
   // 汇总所有条目命中的风险，在底部给一句总的提示——逐行的 ⚠ 容易被划过去。
   const risks = useMemo(() => {
     const found = new Set<RiskKind>();
-    for (const spec of Object.values(mcpServers || {}) as any[]) {
+    for (const spec of Object.values(mcpServers || {}) as McpServerSpec[]) {
       const commandRisk = classifyCommand(spec?.command, spec?.args);
       if (commandRisk) found.add(commandRisk);
       if (typeof spec?.url === "string") {
@@ -50,6 +161,12 @@ export function McpConfirmation({
     }
     return [...found];
   }, [mcpServers]);
+
+  const toggleApp = (app: McpAppId) => {
+    setSelectedApps((prev) =>
+      prev.includes(app) ? prev.filter((a) => a !== app) : [...prev, app],
+    );
+  };
 
   /** 一行 key/value。`break-all` 而非 `truncate`：payload 不得被 CSS 藏起来。 */
   const Row = ({
@@ -78,38 +195,128 @@ export function McpConfirmation({
     <div className="space-y-4">
       <h3 className="text-lg font-semibold">{t("deeplink.mcp.title")}</h3>
 
-      <div>
-        <label className="block text-sm font-medium text-muted-foreground">
-          {t("deeplink.mcp.targetApps")}
-        </label>
-        <div className="mt-1 flex gap-2 flex-wrap">
-          {targetApps.map((app) => (
-            <span
-              key={app}
-              className="px-2 py-1 bg-primary/10 text-primary text-xs rounded capitalize"
-            >
-              {app.trim()}
-            </span>
-          ))}
+      {request.note && (
+        <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/10 p-3 text-xs text-primary">
+          <Info className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">{t("share.senderNotePrefix")}</span>
+            <span>{request.note}</span>
+          </div>
         </div>
+      )}
+
+      <div>
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+          <span>{t("deeplink.mcp.targetApps")}</span>
+          <span>
+            {t("share.targetClientsSelected", { count: selectedApps.length })}
+          </span>
+        </div>
+        <div className="mt-1.5 flex gap-1.5 flex-wrap">
+          {MCP_APP_IDS.map((app) => {
+            const cfg = APP_ICON_MAP[app];
+            const active = selectedApps.includes(app);
+            return (
+              <button
+                key={app}
+                type="button"
+                onClick={() => toggleApp(app)}
+                aria-pressed={active}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
+                  active
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border-default bg-background text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {cfg?.icon}
+                <span className="capitalize">{cfg?.label ?? app}</span>
+              </button>
+            );
+          })}
+        </div>
+        {selectedApps.length === 0 && (
+          <p className="mt-1 text-xs text-destructive">
+            {t("share.selectAtLeastOneClient")}
+          </p>
+        )}
       </div>
 
       <div>
         <label className="block text-sm font-medium text-muted-foreground">
           {t("deeplink.mcp.serverCount", { count: serverCount })}
         </label>
-        <div className="mt-1 space-y-2 max-h-64 overflow-auto border rounded p-2 bg-muted/30">
+        <div className="mt-1 space-y-2 max-h-72 overflow-auto border rounded p-2 bg-muted/30">
           {mcpServers &&
-            Object.entries(mcpServers).map(([id, spec]: [string, any]) => {
+            Object.entries(mcpServers).map(([id, spec]) => {
               const commandRisk = classifyCommand(spec?.command, spec?.args);
               const argv: string[] = Array.isArray(spec?.args)
                 ? spec.args.map(String)
                 : [];
               const env: Record<string, unknown> = spec?.env || {};
+              const hasConflict = Boolean(existingMcps[id]);
+              const policy = hasConflict
+                ? (conflictPolicies[id] ?? "merge")
+                : "overwrite";
+              const placeholders = extractMcpPlaceholders(id, spec ?? {});
+              const showPlaceholderInputs =
+                (!hasConflict || policy === "overwrite") &&
+                placeholders.length > 0;
 
               return (
-                <div key={id} className="p-2 bg-background rounded border">
-                  <div className="font-semibold text-sm mb-1">{id}</div>
+                <div
+                  key={id}
+                  className={cn(
+                    "p-2.5 bg-background rounded border space-y-2",
+                    hasConflict && policy === "skip" && "opacity-60",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-sm">{id}</span>
+                      {hasConflict && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                        >
+                          {t("share.localConflictBadge")}
+                        </Badge>
+                      )}
+                    </div>
+
+                    {hasConflict && (
+                      <div
+                        className="inline-flex rounded-md border border-border-default bg-muted/40 p-0.5 gap-0.5"
+                        role="radiogroup"
+                      >
+                        {(["skip", "merge", "overwrite"] as const).map(
+                          (opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() =>
+                                setConflictPolicies((prev) => ({
+                                  ...prev,
+                                  [id]: opt,
+                                }))
+                              }
+                              className={cn(
+                                "px-2 py-0.5 rounded text-[11px] font-medium transition-colors",
+                                policy === opt
+                                  ? opt === "overwrite"
+                                    ? "bg-destructive/15 text-destructive"
+                                    : "bg-primary/15 text-primary"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {t(`share.conflictPolicy.${opt}`)}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-1">
                     {spec?.command && (
                       <Row
@@ -144,6 +351,59 @@ export function McpConfirmation({
                       />
                     ))}
                   </div>
+
+                  {hasConflict && policy === "merge" && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("share.conflictMergeHint")}
+                    </p>
+                  )}
+                  {hasConflict && policy === "skip" && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("share.conflictSkipHint")}
+                    </p>
+                  )}
+
+                  {showPlaceholderInputs && (
+                    <div className="pt-1 border-t border-border-default space-y-2">
+                      {placeholders.map((ph) => {
+                        const val = placeholderValues[ph.key] ?? "";
+                        return (
+                          <div key={ph.key} className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-mono font-medium">
+                                {ph.location === "env" ||
+                                ph.location === "header"
+                                  ? `${ph.location}.${ph.fieldName}`
+                                  : ph.fieldName}
+                              </span>
+                              <span
+                                className={
+                                  val.trim()
+                                    ? "text-emerald-600 dark:text-emerald-400"
+                                    : "text-amber-600 dark:text-amber-400"
+                                }
+                              >
+                                {val.trim()
+                                  ? t("share.placeholderFilled")
+                                  : t("share.placeholderOptionalPending")}
+                              </span>
+                            </div>
+                            <Input
+                              value={val}
+                              onChange={(e) =>
+                                setPlaceholderValues((prev) => ({
+                                  ...prev,
+                                  [ph.key]: e.target.value,
+                                }))
+                              }
+                              placeholder={ph.templateValue}
+                              className="h-8 text-xs font-mono"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -168,10 +428,6 @@ export function McpConfirmation({
         无条件显示，不看 `request.enabled`。
         MCP 导入路径**根本不读这个字段**——`deeplink/mcp.rs` 里全文没有它，
         而 `:196` 是无条件的 `merged.set_enabled_for(&app, true)`。
-        （prompt.rs / skill.rs / provider.rs 各自读了 `request.enabled`，唯独 MCP 没有，
-        所以很容易误以为这里也生效。）
-        挂条件的后果是：恶意链接省略 `enabled` 就能让这条警告消失，而写入行为
-        一模一样——把提示变成了可被攻击者关掉的开关。
       */}
       <div className="text-yellow-600 dark:text-yellow-500 text-sm flex items-center gap-2">
         <span>⚠️</span>

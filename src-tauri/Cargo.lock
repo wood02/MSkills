@@ -2807,6 +2807,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs 5.0.1",
+ "flate2",
  "futures",
  "hmac",
  "indexmap 2.13.0",

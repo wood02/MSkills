@@ -20,11 +20,15 @@ import { FileText, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ManagementListSearch } from "@/components/common/ManagementListSearch";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ShareSelectionBar } from "@/components/share/ShareSelectionBar";
+import { useShareBasket } from "@/contexts/ShareBasketContext";
 import type { Prompt } from "@/lib/api";
+import type { AppId } from "@/lib/api/types";
 import PromptListItem from "./PromptListItem";
 
 interface SortablePromptItemProps {
   id: string;
+  appId?: AppId;
   prompt: Prompt;
   showDragHandle: boolean;
   dragDisabled: boolean;
@@ -39,6 +43,7 @@ interface SortablePromptItemProps {
 
 function SortablePromptItem({
   id,
+  appId,
   prompt,
   showDragHandle,
   dragDisabled,
@@ -68,6 +73,7 @@ function SortablePromptItem({
     <div ref={setNodeRef} style={style}>
       <PromptListItem
         id={id}
+        appId={appId}
         prompt={prompt}
         onToggle={onToggle}
         onEdit={onEdit}
@@ -92,6 +98,7 @@ function SortablePromptItem({
 }
 
 interface PromptLibraryProps {
+  appId?: AppId;
   prompts: Record<string, Prompt>;
   loading: boolean;
   searchQuery: string;
@@ -109,6 +116,7 @@ interface PromptLibraryProps {
 }
 
 export function PromptLibrary({
+  appId,
   prompts,
   loading,
   searchQuery,
@@ -125,6 +133,7 @@ export function PromptLibrary({
   getDeleteTitle,
 }: PromptLibraryProps) {
   const { t } = useTranslation();
+  const shareBasket = useShareBasket();
   const promptEntries = useMemo(() => Object.entries(prompts), [prompts]);
   const orderedIds = useMemo(
     () => promptEntries.map(([id]) => id),
@@ -236,11 +245,34 @@ export function PromptLibrary({
                 items={filteredPromptEntries.map(([id]) => id)}
                 strategy={verticalListSortingStrategy}
               >
+                {appId && shareBasket.isOpen && (
+                  <ShareSelectionBar
+                    selectedCount={
+                      filteredPromptEntries.filter(([id]) =>
+                        shareBasket.isPromptSelected(appId, id),
+                      ).length
+                    }
+                    totalCount={filteredPromptEntries.length}
+                    onSelectAll={() =>
+                      shareBasket.selectAllPrompts(
+                        appId,
+                        filteredPromptEntries.map(([, prompt]) => prompt),
+                      )
+                    }
+                    onDeselectAll={() =>
+                      shareBasket.deselectPrompts(
+                        appId,
+                        filteredPromptEntries.map(([id]) => id),
+                      )
+                    }
+                  />
+                )}
                 <div className="space-y-3">
                   {filteredPromptEntries.map(([id, prompt]) => (
                     <SortablePromptItem
                       key={id}
                       id={id}
+                      appId={appId}
                       prompt={prompt}
                       showDragHandle={showDragHandle}
                       dragDisabled={dragDisabled}

@@ -248,7 +248,7 @@ export function SettingsPage({
 
   const skillsSummary = useMemo(() => {
     const locationLabel =
-      (settings?.skillStorageLocation ?? "cc_switch") === "unified"
+      (settings?.skillStorageLocation ?? "mskills") === "unified"
         ? t("settings.skillStorage.unified")
         : t("settings.skillStorage.mskills");
     const syncLabel =
@@ -337,7 +337,7 @@ export function SettingsPage({
                           onSave={handleSave}
                         />
                         <SkillStorageLocationSettings
-                          value={settings.skillStorageLocation ?? "cc_switch"}
+                          value={settings.skillStorageLocation ?? "mskills"}
                           installedCount={installedSkills?.length ?? 0}
                           appConfigDir={appConfigDir || resolvedDirs.appConfig}
                           onMigrated={(location) =>

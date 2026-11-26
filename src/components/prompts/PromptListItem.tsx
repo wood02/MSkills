@@ -4,11 +4,14 @@ import type {
   DraggableSyntheticListeners,
 } from "@dnd-kit/core";
 import { useTranslation } from "react-i18next";
-import { Edit3, GripVertical, Trash2 } from "lucide-react";
+import { Edit3, GripVertical, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useShareBasket } from "@/contexts/ShareBasketContext";
 import { cn } from "@/lib/utils";
 import type { Prompt } from "@/lib/api";
+import type { AppId } from "@/lib/api/types";
 import PromptToggle from "./PromptToggle";
 
 export interface PromptDragHandleProps {
@@ -20,6 +23,7 @@ export interface PromptDragHandleProps {
 
 interface PromptListItemProps {
   id: string;
+  appId?: AppId;
   prompt: Prompt;
   onToggle: (id: string, enabled: boolean) => void;
   onEdit: (id: string) => void;
@@ -33,6 +37,7 @@ interface PromptListItemProps {
 
 const PromptListItem: React.FC<PromptListItemProps> = ({
   id,
+  appId,
   prompt,
   onToggle,
   onEdit,
@@ -44,6 +49,8 @@ const PromptListItem: React.FC<PromptListItemProps> = ({
   deleteTitle,
 }) => {
   const { t } = useTranslation();
+  const shareBasket = useShareBasket();
+  const inBasket = appId ? shareBasket.isPromptSelected(appId, id) : false;
 
   const enabled = prompt.enabled === true;
   const deleteLabel = deleteTitle ?? t("common.delete");
@@ -57,6 +64,17 @@ const PromptListItem: React.FC<PromptListItemProps> = ({
       )}
     >
       <div className="flex items-center gap-3 h-full">
+        {appId && shareBasket.isOpen && (
+          <div className="flex-shrink-0 flex items-center">
+            <Checkbox
+              checked={inBasket}
+              onCheckedChange={() => shareBasket.togglePrompt(appId, prompt)}
+              aria-label={t("share.toggleItemInBasket", {
+                name: prompt.name,
+              })}
+            />
+          </div>
+        )}
         {dragHandleProps && (
           <button
             type="button"
@@ -112,6 +130,20 @@ const PromptListItem: React.FC<PromptListItemProps> = ({
         </div>
 
         <div className="flex items-center gap-1 flex-shrink-0">
+          {appId && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => shareBasket.addAndOpenPrompt(appId, prompt)}
+              disabled={disabled}
+              className="disabled:opacity-100"
+              title={t("share.shareItem")}
+              aria-label={t("share.shareItem")}
+            >
+              <Share2 size={16} />
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { DeepLinkImportRequest, deeplinkApi } from "@/lib/api/deeplink";
 import {
@@ -16,10 +16,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PromptConfirmation } from "./deeplink/PromptConfirmation";
 import { McpConfirmation } from "./deeplink/McpConfirmation";
 import { SkillConfirmation } from "./deeplink/SkillConfirmation";
+import { BundleConfirmation } from "./deeplink/BundleConfirmation";
 
 interface DeeplinkError {
   url: string;
   error: string;
+}
+
+export const OPEN_DEEPLINK_IMPORT_EVENT = "mskills-open-deeplink-import";
+
+export function dispatchOpenDeeplinkImport(request: DeepLinkImportRequest) {
+  window.dispatchEvent(
+    new CustomEvent<DeepLinkImportRequest>(OPEN_DEEPLINK_IMPORT_EVENT, {
+      detail: request,
+    }),
+  );
 }
 
 export function DeepLinkImportDialog() {
@@ -47,23 +58,39 @@ export function DeepLinkImportDialog() {
     );
   };
 
+  const acceptIncomingRequest = useCallback(
+    (payload: DeepLinkImportRequest) => {
+      if (
+        payload.resource !== "prompt" &&
+        payload.resource !== "mcp" &&
+        payload.resource !== "skill" &&
+        payload.resource !== "bundle"
+      ) {
+        return;
+      }
+      setRequest(payload);
+      setIsOpen(true);
+    },
+    [],
+  );
+
   useEffect(() => {
-    // Listen for deep link import events
+    // Listen for Tauri deep link import events
     const unlistenImport = listen<DeepLinkImportRequest>(
       "deeplink-import",
       async (event) => {
-        if (
-          event.payload.resource !== "prompt" &&
-          event.payload.resource !== "mcp" &&
-          event.payload.resource !== "skill"
-        ) {
-          return;
-        }
-
-        setRequest(event.payload);
-        setIsOpen(true);
+        acceptIncomingRequest(event.payload);
       },
     );
+
+    // Listen for in-app paste import events
+    const handleInAppImport = (event: Event) => {
+      const customEvent = event as CustomEvent<DeepLinkImportRequest>;
+      if (customEvent.detail) {
+        acceptIncomingRequest(customEvent.detail);
+      }
+    };
+    window.addEventListener(OPEN_DEEPLINK_IMPORT_EVENT, handleInAppImport);
 
     // Listen for deep link error events
     const unlistenError = listen<DeeplinkError>("deeplink-error", (event) => {
@@ -76,8 +103,34 @@ export function DeepLinkImportDialog() {
     return () => {
       unlistenImport.then((fn) => fn());
       unlistenError.then((fn) => fn());
+      window.removeEventListener(OPEN_DEEPLINK_IMPORT_EVENT, handleInAppImport);
     };
-  }, [t]);
+  }, [t, acceptIncomingRequest]);
+
+  const isSubmitDisabled = (() => {
+    if (isImporting || !request) return true;
+    if (request.resource === "mcp") {
+      return !(request.apps ?? "").trim();
+    }
+    if (request.resource === "skill" && request.install) {
+      return !(request.apps ?? "").trim();
+    }
+    if (request.resource === "bundle") {
+      const b = request.bundle;
+      if (!b) return true;
+      const totalKept =
+        (b.skills?.length ?? 0) +
+        Object.keys(b.mcps ?? {}).length +
+        (b.prompts?.length ?? 0);
+      if (totalKept === 0) return true;
+      const needsClients =
+        (b.skills?.length ?? 0) > 0 || Object.keys(b.mcps ?? {}).length > 0;
+      if (needsClients && !(request.apps ?? b.apps ?? "").trim()) {
+        return true;
+      }
+    }
+    return false;
+  })();
 
   const handleImport = async () => {
     if (!request) return;
@@ -91,7 +144,6 @@ export function DeepLinkImportDialog() {
         importedIds: string[];
         failed: Array<{ id: string; error: string }>;
       }) => {
-        // 强制刷新 MCP 相关缓存，确保管理页重新从数据库加载
         await queryClient.invalidateQueries({
           queryKey: ["mcp", "all"],
           refetchType: "all",
@@ -118,10 +170,8 @@ export function DeepLinkImportDialog() {
         }
       };
 
-      // Handle different result types
       if (result && typeof result === "object" && "type" in result) {
         if (result.type === "prompt") {
-          // Prompts don't use React Query, trigger a custom event for refresh
           window.dispatchEvent(
             new CustomEvent("prompt-imported", {
               detail: { app: request.app },
@@ -136,7 +186,6 @@ export function DeepLinkImportDialog() {
         } else if (result.type === "mcp") {
           await refreshMcp(result);
         } else if (result.type === "skill") {
-          // Refresh Skills with aggressive strategy
           queryClient.invalidateQueries({
             queryKey: ["skills"],
             refetchType: "all",
@@ -145,19 +194,82 @@ export function DeepLinkImportDialog() {
             queryKey: ["skills"],
             type: "all",
           });
-          toast.success(t("deeplink.skillImportSuccess"), {
-            description: t("deeplink.skillImportSuccessDescription", {
-              repo: request.repo,
+          toast.success(
+            result.installed
+              ? t("share.skillInstallSuccess")
+              : t("deeplink.skillImportSuccess"),
+            {
+              description: t("deeplink.skillImportSuccessDescription", {
+                repo: request.repo,
+              }),
+              closeButton: true,
+            },
+          );
+        } else if (result.type === "bundle") {
+          await Promise.all([
+            queryClient.invalidateQueries({
+              queryKey: ["skills"],
+              refetchType: "all",
             }),
-            closeButton: true,
-          });
+            queryClient.invalidateQueries({
+              queryKey: ["mcp", "all"],
+              refetchType: "all",
+            }),
+          ]);
+          await Promise.all([
+            queryClient.refetchQueries({ queryKey: ["skills"], type: "all" }),
+            queryClient.refetchQueries({
+              queryKey: ["mcp", "all"],
+              type: "all",
+            }),
+          ]);
+          for (const p of request.bundle?.prompts ?? []) {
+            window.dispatchEvent(
+              new CustomEvent("prompt-imported", { detail: { app: p.app } }),
+            );
+          }
+
+          const totalFailed =
+            result.skillsFailed.length +
+            result.mcpFailed.length +
+            result.promptsFailed.length;
+          const totalOk =
+            result.skillsInstalled.length +
+            (result.skillsInstalled.length === 0
+              ? result.skillsReposAdded.length
+              : 0) +
+            result.mcpImported.length +
+            result.promptsImported.length;
+
+          if (totalFailed > 0) {
+            toast.warning(t("share.bundlePartialSuccess"), {
+              description: t("share.bundleImportSummary", {
+                skills:
+                  result.skillsInstalled.length ||
+                  result.skillsReposAdded.length,
+                mcps: result.mcpImported.length,
+                prompts: result.promptsImported.length,
+                failed: totalFailed,
+              }),
+            });
+          } else {
+            toast.success(t("share.bundleImportSuccess"), {
+              description: t("share.bundleImportSuccessSummary", {
+                total: totalOk,
+                skills:
+                  result.skillsInstalled.length ||
+                  result.skillsReposAdded.length,
+                mcps: result.mcpImported.length,
+                prompts: result.promptsImported.length,
+              }),
+              closeButton: true,
+            });
+          }
         }
       } else if (isMcpImportResult(result)) {
-        // 兜底处理：旧版本后端可能未返回 type 字段
         await refreshMcp(result);
       }
 
-      // Close dialog after all refreshes complete
       setIsOpen(false);
     } catch (error) {
       console.error("Failed to import from deep link:", error);
@@ -182,6 +294,8 @@ export function DeepLinkImportDialog() {
         return t("deeplink.importMcp");
       case "skill":
         return t("deeplink.importSkill");
+      case "bundle":
+        return t("share.importBundleTitle");
       default:
         return t("deeplink.confirmImport");
     }
@@ -196,6 +310,8 @@ export function DeepLinkImportDialog() {
         return t("deeplink.importMcpDescription");
       case "skill":
         return t("deeplink.importSkillDescription");
+      case "bundle":
+        return t("share.importBundleDescription");
       default:
         return t("deeplink.confirmImportDescription");
     }
@@ -203,25 +319,33 @@ export function DeepLinkImportDialog() {
 
   return (
     <Dialog open={isOpen && !!request} onOpenChange={setIsOpen}>
-      <DialogContent className="sm:max-w-[500px]" zIndex="top">
+      <DialogContent
+        className={
+          request?.resource === "bundle"
+            ? "sm:max-w-[680px]"
+            : "sm:max-w-[540px]"
+        }
+        zIndex="top"
+      >
         {request && (
           <>
-            {/* 标题显式左对齐，避免默认居中样式影响 */}
             <DialogHeader className="text-left sm:text-left">
               <DialogTitle>{getTitle()}</DialogTitle>
               <DialogDescription>{getDescription()}</DialogDescription>
             </DialogHeader>
 
-            {/* 主体内容整体右移，略大于标题内边距，让内容看起来不贴边 */}
-            <div className="space-y-4 px-8 py-4 max-h-[60vh] overflow-y-auto [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:block [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700">
+            <div className="space-y-4 px-6 py-4 max-h-[65vh] overflow-y-auto [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:block [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-200 dark:[&::-webkit-scrollbar-thumb]:bg-gray-700">
               {request.resource === "prompt" && (
-                <PromptConfirmation request={request} />
+                <PromptConfirmation request={request} onChange={setRequest} />
               )}
               {request.resource === "mcp" && (
-                <McpConfirmation request={request} />
+                <McpConfirmation request={request} onChange={setRequest} />
               )}
               {request.resource === "skill" && (
-                <SkillConfirmation request={request} />
+                <SkillConfirmation request={request} onChange={setRequest} />
+              )}
+              {request.resource === "bundle" && (
+                <BundleConfirmation request={request} onChange={setRequest} />
               )}
             </div>
 
@@ -233,7 +357,7 @@ export function DeepLinkImportDialog() {
               >
                 {t("common.cancel")}
               </Button>
-              <Button onClick={handleImport} disabled={isImporting}>
+              <Button onClick={handleImport} disabled={isSubmitDisabled}>
                 {isImporting ? t("deeplink.importing") : t("deeplink.import")}
               </Button>
             </DialogFooter>
