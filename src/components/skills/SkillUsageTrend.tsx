@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   records: SkillUsageSummary[];
+  appIds?: readonly AppId[];
   boundaries: number[];
   range: SkillUsageRange;
   weekMode?: SkillUsageWeekMode;
@@ -31,6 +32,7 @@ interface Props {
 
 export function SkillUsageTrend({
   records,
+  appIds,
   boundaries,
   range,
   weekMode = "rolling_7d",
@@ -78,9 +80,12 @@ export function SkillUsageTrend({
   const unsupported = hoveredApp && !(hoveredApp in skillUsageColor);
   const usageAvailable = !unsupported && status?.completed && !status.error;
   const showCount = !unsupported && (count > 0 || usageAvailable);
-  const tooltipApps = SKILLS_APP_IDS.filter(
-    (app) => app in skillUsageColor && (!hoveredApp || app === hoveredApp),
-  ) as (keyof typeof skillUsageColor)[];
+  const tooltipApps = SKILLS_APP_IDS.filter((app) => {
+    if (hoveredApp) return app === hoveredApp;
+    const displayed = appIds?.includes(app) ?? app in skillUsageColor;
+    // Hidden clients with history are still counted in the chart total.
+    return displayed || visible.some((record) => record.app === app);
+  });
   const formatTime = (at: number) =>
     new Date(at * 1000).toLocaleTimeString(undefined, {
       hour: "2-digit",
@@ -263,7 +268,11 @@ export function SkillUsageTrend({
                                     aria-hidden="true"
                                     className={cn(
                                       "h-1.5 w-1.5 rounded-full",
-                                      skillUsageColor[app],
+                                      isIdle
+                                        ? "bg-muted-foreground/40"
+                                        : skillUsageColor[
+                                            app as keyof typeof skillUsageColor
+                                          ],
                                     )}
                                   />
                                   {APP_ICON_MAP[app].label}
@@ -271,7 +280,11 @@ export function SkillUsageTrend({
                                 <span className="tabular-nums">
                                   {mode === "tokens" ? (
                                     <span>
-                                      <span className="font-semibold">
+                                      <span
+                                        className={cn(
+                                          !isIdle && "font-semibold",
+                                        )}
+                                      >
                                         {formatTokens(tokens)}
                                       </span>
                                       {appBucketCount > 0 && (

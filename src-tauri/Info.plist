@@ -2,7 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- New links use mskills; accept the legacy scheme during migration. -->
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -11,7 +10,6 @@
       <key>CFBundleURLSchemes</key>
       <array>
         <string>mskills</string>
-        <string>ccswitch</string>
       </array>
     </dict>
   </array>

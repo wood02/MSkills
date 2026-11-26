@@ -24,9 +24,7 @@ fn main() {
         // resize 后黑屏；改回原生 Wayland 即可解决，且该崩溃在 WebKitGTK 2.52 上已不复现。
         // 由于该钩子会覆盖用户预设的 GDK_BACKEND，这里提供一个钩子不会触碰的逃生开关：
         // 设置 MSKILLS_GDK_BACKEND=wayland 即可强制覆盖，默认行为保持不变（零回归）。
-        if let Ok(backend) =
-            std::env::var("MSKILLS_GDK_BACKEND").or_else(|_| std::env::var("CC_SWITCH_GDK_BACKEND"))
-        {
+        if let Ok(backend) = std::env::var("MSKILLS_GDK_BACKEND") {
             if !backend.is_empty() {
                 std::env::set_var("GDK_BACKEND", backend);
             }

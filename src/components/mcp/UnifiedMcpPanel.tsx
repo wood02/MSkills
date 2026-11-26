@@ -8,11 +8,13 @@ import {
   Loader2,
   Search,
   Server,
+  Share2,
   Tag,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
@@ -56,6 +58,9 @@ import { AppCountBar } from "@/components/common/AppCountBar";
 import { AppToggleGroup } from "@/components/common/AppToggleGroup";
 import { ManagementListSearch } from "@/components/common/ManagementListSearch";
 import { getMcpServerTags, getMcpTagBadgeClass } from "@/utils/mcpTags";
+import { ShareSelectionBar } from "@/components/share/ShareSelectionBar";
+import { useShareBasket } from "@/contexts/ShareBasketContext";
+import { hasPendingPlaceholders } from "@/utils/shareLink";
 import { cn } from "@/lib/utils";
 
 function getMcpSearchText(id: string, server: McpServer): string {
@@ -140,6 +145,7 @@ const UnifiedMcpPanel = React.forwardRef<
     ref,
   ) => {
     const { t } = useTranslation();
+    const shareBasket = useShareBasket();
     const [isFormOpen, setIsFormOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useViewState("mcp.search", "");
@@ -563,6 +569,7 @@ const UnifiedMcpPanel = React.forwardRef<
       <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden">
         <AppCountBar
           totalLabel={t("mcp.serverCount", { count: serverEntries.length })}
+          hideAppLabels={shareBasket.isOpen}
           leading={
             <div className="flex items-center gap-2.5 flex-wrap">
               <Badge
@@ -773,6 +780,24 @@ const UnifiedMcpPanel = React.forwardRef<
               </div>
             ) : (
               <TooltipProvider delayDuration={250}>
+                {shareBasket.isOpen && (
+                  <ShareSelectionBar
+                    selectedCount={
+                      filteredServerEntries.filter(([id]) =>
+                        shareBasket.isMcpSelected(id),
+                      ).length
+                    }
+                    totalCount={filteredServerEntries.length}
+                    onSelectAll={() =>
+                      shareBasket.selectAllMcps(filteredServerEntries)
+                    }
+                    onDeselectAll={() =>
+                      shareBasket.deselectMcps(
+                        filteredServerEntries.map(([id]) => id),
+                      )
+                    }
+                  />
+                )}
                 <div className="rounded-xl border border-border-default overflow-hidden">
                   {filteredServerEntries.map(([id, server], index) => (
                     <UnifiedMcpListItem
@@ -877,6 +902,12 @@ const UnifiedMcpListItem: React.FC<UnifiedMcpListItemProps> = ({
   isLast,
 }) => {
   const { t } = useTranslation();
+  const shareBasket = useShareBasket();
+  const inBasket = shareBasket.isMcpSelected(id);
+  const pendingPlaceholders = useMemo(
+    () => hasPendingPlaceholders(server),
+    [server],
+  );
   const name = server.name || id;
   const description = server.description || "";
   const endpointSummary = getMcpEndpointSummary(server);
@@ -913,7 +944,16 @@ const UnifiedMcpListItem: React.FC<UnifiedMcpListItemProps> = ({
           !isExpanded && "hover:bg-muted/50",
         )}
       >
-        <div className="flex-1 min-w-0">
+        {shareBasket.isOpen && (
+          <div className="shrink-0 flex items-center">
+            <Checkbox
+              checked={inBasket}
+              onCheckedChange={() => shareBasket.toggleMcp(id, server)}
+              aria-label={t("share.toggleItemInBasket", { name })}
+            />
+          </div>
+        )}
+        <div className="flex-1 min-w-0 overflow-hidden">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-medium text-sm text-foreground truncate">
               {name}
@@ -921,6 +961,14 @@ const UnifiedMcpListItem: React.FC<UnifiedMcpListItemProps> = ({
             <span className="inline-flex shrink-0 items-center rounded border border-border-default bg-muted/70 px-1.5 py-0 font-mono text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               {getTransportLabel(server)}
             </span>
+            {pendingPlaceholders && (
+              <Badge
+                variant="outline"
+                className="h-[19px] px-1.5 py-0 text-[10.5px] border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+              >
+                {t("share.pendingPlaceholderBadge")}
+              </Badge>
+            )}
             {docsUrl && (
               <button
                 type="button"
@@ -985,51 +1033,65 @@ const UnifiedMcpListItem: React.FC<UnifiedMcpListItemProps> = ({
           disabled={disabled}
         />
 
-        <div
-          className={cn(
-            "flex-shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity",
-            isTesting && "opacity-100",
-          )}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={onTest}
-            disabled={isTesting}
-            title={t("mcp.health.testServer")}
-            aria-label={t("mcp.health.testServer")}
-          >
-            {isTesting ? (
-              <Loader2 size={14} className="animate-spin text-blue-500" />
-            ) : (
-              <Activity size={14} />
+        {!shareBasket.isOpen && (
+          <div
+            className={cn(
+              "flex-shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity",
+              isTesting && "opacity-100",
             )}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 disabled:opacity-100"
-            onClick={() => onEdit(id)}
-            disabled={disabled}
-            title={t("common.edit")}
           >
-            <Edit3 size={14} />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 hover:text-red-500 hover:bg-red-100 disabled:opacity-100 dark:hover:text-red-400 dark:hover:bg-red-500/10"
-            onClick={() => onDelete(id)}
-            disabled={disabled}
-            title={t("common.delete")}
-          >
-            <Trash2 size={14} />
-          </Button>
-        </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => shareBasket.addAndOpenMcp(id, server)}
+              disabled={disabled}
+              title={t("share.shareItem")}
+              aria-label={t("share.shareItem")}
+            >
+              <Share2 size={14} />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={onTest}
+              disabled={isTesting}
+              title={t("mcp.health.testServer")}
+              aria-label={t("mcp.health.testServer")}
+            >
+              {isTesting ? (
+                <Loader2 size={14} className="animate-spin text-blue-500" />
+              ) : (
+                <Activity size={14} />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 disabled:opacity-100"
+              onClick={() => onEdit(id)}
+              disabled={disabled}
+              title={t("common.edit")}
+            >
+              <Edit3 size={14} />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 hover:text-red-500 hover:bg-red-100 disabled:opacity-100 dark:hover:text-red-400 dark:hover:bg-red-500/10"
+              onClick={() => onDelete(id)}
+              disabled={disabled}
+              title={t("common.delete")}
+            >
+              <Trash2 size={14} />
+            </Button>
+          </div>
+        )}
       </div>
 
       {isExpanded && healthResult && <McpHealthDrawer result={healthResult} />}

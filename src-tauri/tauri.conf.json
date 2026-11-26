@@ -56,7 +56,7 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["mskills", "ccswitch"]
+        "schemes": ["mskills"]
       }
     },
     "updater": {

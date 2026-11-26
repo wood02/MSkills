@@ -16,6 +16,7 @@ import {
   Book,
   History,
   Download,
+  Import,
   FolderArchive,
   Sparkles,
   PackagePlus,
@@ -23,6 +24,9 @@ import {
   RefreshCw,
   ChevronDown,
   FolderGit2,
+  Share2,
+  Link2,
+  Pointer,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { VisibleApps } from "@/types";
@@ -61,8 +65,20 @@ import {
 import UnifiedSkillsPanel, {
   type SkillsCheckUpdatesState,
 } from "@/components/skills/UnifiedSkillsPanel";
-import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
+import {
+  DeepLinkImportDialog,
+  dispatchOpenDeeplinkImport,
+} from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ShareBasketDrawer } from "@/components/share/ShareBasketDrawer";
+import { PasteImportDialog } from "@/components/share/PasteImportDialog";
+import { readClipboardText } from "@/lib/clipboard";
+import { extractDeeplinkFromText } from "@/utils/shareLink";
+import {
+  ShareBasketProvider,
+  useShareBasket,
+} from "@/contexts/ShareBasketContext";
 import { McpIcon } from "@/components/BrandIcons";
 import { Button } from "@/components/ui/button";
 import {
@@ -72,6 +88,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { ProjectsPage } from "@/components/projects/ProjectsPage";
 import {
@@ -128,10 +149,82 @@ const getInitialView = (): View => {
 };
 
 const MAIN_VIEWS: View[] = ["skills", "projects", "mcp", "prompts", "sessions"];
+const SHAREABLE_VIEWS: View[] = ["skills", "mcp", "prompts"];
 
-function App() {
+function AppContent() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const shareBasket = useShareBasket();
+  const [pasteImportOpen, setPasteImportOpen] = useState(false);
+  const [clearShareConfirmOpen, setClearShareConfirmOpen] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [clipboardHasShareLink, setClipboardHasShareLink] = useState(false);
+  const shareMenuOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const shareMenuCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+
+  const clearShareMenuTimers = () => {
+    if (shareMenuOpenTimerRef.current) {
+      clearTimeout(shareMenuOpenTimerRef.current);
+      shareMenuOpenTimerRef.current = null;
+    }
+    if (shareMenuCloseTimerRef.current) {
+      clearTimeout(shareMenuCloseTimerRef.current);
+      shareMenuCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearShareMenuTimers, []);
+
+  useEffect(() => {
+    if (!shareMenuOpen || shareBasket.isOpen) {
+      setClipboardHasShareLink(false);
+      return;
+    }
+    let cancelled = false;
+    void readClipboardText().then((clipText) => {
+      if (cancelled) return;
+      setClipboardHasShareLink(
+        Boolean(clipText && extractDeeplinkFromText(clipText)),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareMenuOpen, shareBasket.isOpen]);
+
+  const scheduleShareMenuOpen = () => {
+    if (managementBusy || shareBasket.isOpen) return;
+    if (shareMenuCloseTimerRef.current) {
+      clearTimeout(shareMenuCloseTimerRef.current);
+      shareMenuCloseTimerRef.current = null;
+    }
+    if (shareMenuOpen) return;
+    if (shareMenuOpenTimerRef.current) {
+      clearTimeout(shareMenuOpenTimerRef.current);
+    }
+    shareMenuOpenTimerRef.current = setTimeout(() => {
+      shareMenuOpenTimerRef.current = null;
+      setShareMenuOpen(true);
+    }, 60);
+  };
+
+  const scheduleShareMenuClose = () => {
+    if (shareMenuOpenTimerRef.current) {
+      clearTimeout(shareMenuOpenTimerRef.current);
+      shareMenuOpenTimerRef.current = null;
+    }
+    if (shareMenuCloseTimerRef.current) {
+      clearTimeout(shareMenuCloseTimerRef.current);
+    }
+    shareMenuCloseTimerRef.current = setTimeout(() => {
+      shareMenuCloseTimerRef.current = null;
+      setShareMenuOpen(false);
+    }, 140);
+  };
 
   const [activeApp, setActiveApp] = useState<AppId>(getInitialApp);
   const sharedFeatureApp: AppId =
@@ -216,12 +309,13 @@ function App() {
       settingsData.startupPage ??
       (settingsData.openSkillsOnStartup ? "skills" : "last");
     if (
+      !shareBasket.isLocalShare &&
       preferredStartup !== "last" &&
       MAIN_VIEWS.includes(preferredStartup as View)
     ) {
       setCurrentView(preferredStartup as View);
     }
-  }, [settingsData]);
+  }, [settingsData, shareBasket.isLocalShare]);
 
   const useAppWindowControls =
     isLinux() && (settingsData?.useAppWindowControls ?? false);
@@ -418,7 +512,7 @@ function App() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "," && (event.metaKey || event.ctrlKey)) {
-        if (managementBusyRef.current) {
+        if (managementBusyRef.current || shareBasket.isLocalShare) {
           event.preventDefault();
           return;
         }
@@ -445,7 +539,7 @@ function App() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [shareBasket.isLocalShare]);
 
   const handleImportSuccess = async () => {
     try {
@@ -817,7 +911,9 @@ function App() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={skillsManagementBusy}
+                          disabled={
+                            skillsManagementBusy || shareBasket.isLocalShare
+                          }
                           className="relative hover:bg-black/5 disabled:opacity-100 dark:hover:bg-white/5"
                           title={
                             hasUnmanagedSkills
@@ -881,7 +977,9 @@ function App() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={skillsManagementBusy}
+                      disabled={
+                        skillsManagementBusy || shareBasket.isLocalShare
+                      }
                       onClick={() =>
                         unifiedSkillsPanelRef.current?.openDiscovery()
                       }
@@ -895,6 +993,7 @@ function App() {
                       size="sm"
                       disabled={
                         skillsManagementBusy ||
+                        shareBasket.isLocalShare ||
                         skillsCheckUpdatesState.isChecking ||
                         !skillsCheckUpdatesState.hasSkills
                       }
@@ -1018,70 +1117,284 @@ function App() {
                         <History key="i" className="w-4 h-4" />,
                       ],
                     ] as const
-                  ).map(([view, title, icon]) => (
-                    <Button
-                      key={view}
-                      variant="ghost"
-                      size="sm"
-                      disabled={managementBusy && currentView !== view}
-                      onClick={() => {
-                        if (view === "prompts" && currentView === "prompts") {
-                          setPromptSubView("default");
-                        } else {
-                          setCurrentView(view);
-                          if (view === "prompts") {
-                            setPromptSubView("default");
-                          }
+                  ).map(([view, title, icon]) => {
+                    const disabledForShare = shareBasket.isLocalShare
+                      ? view !== "skills"
+                      : shareBasket.isOpen && !SHAREABLE_VIEWS.includes(view);
+                    return (
+                      <Button
+                        key={view}
+                        variant="ghost"
+                        size="sm"
+                        disabled={
+                          (managementBusy && currentView !== view) ||
+                          disabledForShare
                         }
-                      }}
-                      aria-current={currentView === view ? "page" : undefined}
-                      className={cn(
-                        "relative w-8 px-2 text-muted-foreground hover:text-foreground",
-                        currentView === view &&
-                          "bg-background text-foreground shadow-sm hover:bg-background",
-                      )}
-                      title={title}
-                    >
-                      {icon}
-                      {view === "skills" && skillUpdateBadge}
-                    </Button>
-                  ))}
+                        onClick={() => {
+                          if (view === "prompts" && currentView === "prompts") {
+                            setPromptSubView("default");
+                          } else {
+                            setCurrentView(view);
+                            if (view === "prompts") {
+                              setPromptSubView("default");
+                            }
+                          }
+                        }}
+                        aria-current={currentView === view ? "page" : undefined}
+                        className={cn(
+                          "relative w-8 px-2 text-muted-foreground hover:text-foreground",
+                          disabledForShare && "disabled:opacity-30",
+                          currentView === view &&
+                            "bg-background text-foreground shadow-sm hover:bg-background",
+                        )}
+                        title={title}
+                      >
+                        {icon}
+                        {view === "skills" && skillUpdateBadge}
+                      </Button>
+                    );
+                  })}
                 </nav>
                 <div aria-hidden className="h-5 w-px bg-border" />
                 <UpdateBadge
                   onClick={() => {
+                    if (shareBasket.isOpen) return;
                     setSettingsDefaultTab("about");
                     setCurrentView("settings");
                   }}
                 />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => {
-                    setSettingsDefaultTab("general");
-                    setCurrentView("settings");
-                  }}
-                  title={t("common.settings")}
-                  className="hover:bg-black/5 dark:hover:bg-white/5"
-                >
-                  <Settings className="w-4 h-4" />
-                </Button>
+                <div className="flex items-center gap-0.5">
+                  <Popover
+                    open={shareMenuOpen && !shareBasket.isOpen}
+                    onOpenChange={(open) => {
+                      clearShareMenuTimers();
+                      setShareMenuOpen(open);
+                    }}
+                  >
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={managementBusy}
+                        aria-label={t("share.toolbarShare")}
+                        onMouseEnter={scheduleShareMenuOpen}
+                        onMouseLeave={scheduleShareMenuClose}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          clearShareMenuTimers();
+                          if (shareBasket.isOpen) {
+                            setShareMenuOpen(false);
+                            shareBasket.closeBasket();
+                          } else {
+                            setShareMenuOpen(true);
+                          }
+                        }}
+                        className={cn(
+                          "relative h-8 w-8 rounded-lg hover:bg-black/5 dark:hover:bg-white/5",
+                          (shareBasket.isOpen || shareMenuOpen) &&
+                            "bg-primary/15 text-primary hover:bg-primary/20",
+                        )}
+                      >
+                        <Share2 className="w-4 h-4" />
+                        {shareBasket.totalCount > 0 && (
+                          <span className="pointer-events-none absolute -right-1 -top-1 z-10 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-[16px] text-primary-foreground tabular-nums">
+                            {shareBasket.totalCount}
+                          </span>
+                        )}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      alignOffset={-48}
+                      collisionPadding={8}
+                      sideOffset={6}
+                      onMouseEnter={() => {
+                        if (shareMenuCloseTimerRef.current) {
+                          clearTimeout(shareMenuCloseTimerRef.current);
+                          shareMenuCloseTimerRef.current = null;
+                        }
+                      }}
+                      onMouseLeave={scheduleShareMenuClose}
+                      className="w-auto min-w-[126px] p-1"
+                    >
+                      <div className="flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearShareMenuTimers();
+                            setShareMenuOpen(false);
+                            setCurrentView("skills");
+                            shareBasket.openLocalBasket();
+                          }}
+                          className="group flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                        >
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground transition-colors group-hover:bg-primary/15 group-hover:text-primary">
+                            <FolderArchive className="w-3.5 h-3.5" />
+                          </span>
+                          {t("share.toolbarLocalShare")}
+                        </button>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                          onClick={() => {
+                            clearShareMenuTimers();
+                            setShareMenuOpen(false);
+                            if (shareBasket.isOpen) {
+                              shareBasket.closeBasket();
+                            } else {
+                              if (!SHAREABLE_VIEWS.includes(currentView)) {
+                                setCurrentView("skills");
+                              }
+                              shareBasket.openBasket();
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              e.currentTarget.click();
+                            }
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-muted text-muted-foreground transition-colors group-hover:bg-primary/15 group-hover:text-primary">
+                              <Link2 className="w-3.5 h-3.5" />
+                            </span>
+                            <span>
+                              {shareBasket.isOpen
+                                ? t("share.menuCloseBasket")
+                                : t("share.toolbarLinkShare")}
+                            </span>
+                          </span>
+                          {shareBasket.totalCount > 0 && (
+                            <button
+                              type="button"
+                              title={t("share.cancelShareTitle")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearShareMenuTimers();
+                                setShareMenuOpen(false);
+                                setClearShareConfirmOpen(true);
+                              }}
+                              className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-primary tabular-nums transition-colors hover:bg-destructive/15 hover:text-destructive"
+                            >
+                              {t("share.selectedCountBadge", {
+                                count: shareBasket.totalCount,
+                              })}
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={cn(
+                            "group flex w-full items-center justify-between gap-2.5 whitespace-nowrap rounded-md px-2 py-1.5 text-sm transition-colors",
+                            clipboardHasShareLink
+                              ? "bg-emerald-500/10 font-medium text-foreground hover:bg-emerald-500/16"
+                              : "text-foreground hover:bg-accent hover:text-accent-foreground",
+                          )}
+                          onClick={() => {
+                            clearShareMenuTimers();
+                            setShareMenuOpen(false);
+                            setPasteImportOpen(true);
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              className={cn(
+                                "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors",
+                                clipboardHasShareLink
+                                  ? "bg-emerald-500/18 text-emerald-600 dark:text-emerald-400"
+                                  : "bg-muted text-muted-foreground group-hover:bg-primary/15 group-hover:text-primary",
+                              )}
+                            >
+                              <Import className="w-3.5 h-3.5" />
+                            </span>
+                            <span
+                              className={cn(
+                                "relative inline-flex items-center",
+                                clipboardHasShareLink && "pr-3",
+                              )}
+                            >
+                              <span>
+                                {clipboardHasShareLink
+                                  ? t("share.importDetectedClick")
+                                  : t("share.toolbarImport")}
+                              </span>
+                              {clipboardHasShareLink && (
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -bottom-[3px] -right-[3px] h-3.5 w-3.5"
+                                >
+                                  <span className="share-ripple-ring" />
+                                  <Pointer className="share-hand-tap relative h-[13px] w-[13px] fill-white text-emerald-600 drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)] dark:fill-background dark:text-emerald-400 dark:drop-shadow-none" />
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={shareBasket.isOpen}
+                    onClick={() => {
+                      setSettingsDefaultTab("general");
+                      setCurrentView("settings");
+                    }}
+                    title={t("common.settings")}
+                    aria-label={t("common.settings")}
+                    className="h-8 w-8 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35"
+                  >
+                    <Settings className="w-4 h-4" />
+                  </Button>
+                </div>
               </div>
             )}
           </div>
         </div>
       </header>
 
-      <main
-        ref={mainScrollRef}
-        className="flex-1 min-h-0 flex flex-col overflow-y-auto animate-fade-in"
-      >
-        {renderContent()}
-      </main>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <main
+          ref={mainScrollRef}
+          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-y-auto animate-fade-in"
+        >
+          {renderContent()}
+        </main>
+        {SHAREABLE_VIEWS.includes(currentView) && <ShareBasketDrawer />}
+      </div>
 
+      <PasteImportDialog
+        open={pasteImportOpen}
+        onOpenChange={setPasteImportOpen}
+        onParsed={(req) => dispatchOpenDeeplinkImport(req)}
+      />
+      <ConfirmDialog
+        isOpen={clearShareConfirmOpen}
+        title={t("share.cancelShareTitle")}
+        message={t("share.cancelShareMessage", {
+          count: shareBasket.totalCount,
+        })}
+        confirmText={t("share.cancelShareConfirm")}
+        onConfirm={() => {
+          shareBasket.clearAll();
+          setClearShareConfirmOpen(false);
+        }}
+        onCancel={() => setClearShareConfirmOpen(false)}
+      />
       <DeepLinkImportDialog />
       <FirstRunNoticeDialog />
     </div>
+  );
+}
+
+function App() {
+  return (
+    <ShareBasketProvider>
+      <AppContent />
+    </ShareBasketProvider>
   );
 }
 

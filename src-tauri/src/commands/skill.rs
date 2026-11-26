@@ -15,6 +15,7 @@ use crate::store::AppState;
 use std::str::FromStr;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 /// SkillService 状态包装
@@ -340,6 +341,31 @@ pub fn remove_skill_repo(
         .delete_skill_repo(&owner, &name)
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[tauri::command]
+pub async fn export_local_skills_zip(
+    app: AppHandle,
+    ids: Vec<String>,
+    app_state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let db = app_state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("ZIP", &["zip"])
+            .set_file_name("mskills-local-skills.zip")
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = file.simplified().into_path().map_err(|e| e.to_string())?;
+        SkillService::export_local_skills_zip(&db, &ids, &path).map_err(|e| format!("{e:#}"))?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 从 ZIP 文件安装 Skills

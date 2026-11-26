@@ -40,11 +40,25 @@ fn deeplink_import_prompt_and_mcp_persist_to_db() {
     assert!(prompts.contains_key(&prompt_id));
 
     let mcp_cfg = BASE64_STANDARD.encode(r#"{"mcpServers":{"demo":{"command":"echo"}}}"#);
-    let mcp_url =
-        format!("mskills://v1/import?resource=mcp&apps=claude&config={mcp_cfg}&configFormat=json");
+    let mcp_url = format!(
+        "mskills://v1/import?resource=mcp&apps=claude,antigravity,mcode,dsh&config={mcp_cfg}&configFormat=json"
+    );
     let mcp_req = parse_supported_deeplink_url(&mcp_url).expect("parse mcp deeplink");
     let mcp_res = import_mcp_from_deeplink(&state, mcp_req).expect("import mcp from deeplink");
     assert_eq!(mcp_res.imported_count, 1);
     let servers = db.get_all_mcp_servers().expect("load mcp servers");
-    assert!(servers.contains_key("demo"));
+    let demo = servers.get("demo").expect("demo server saved");
+    assert!(demo.apps.claude);
+    assert!(demo.apps.antigravity);
+    assert!(demo.apps.mcode);
+    assert!(demo.apps.dsh);
+
+    let agy_prompt_url = format!(
+        "mskills://v1/import?resource=prompt&app=antigravity&name=Agy%20Prompt&content={encoded_prompt}"
+    );
+    let agy_req = parse_supported_deeplink_url(&agy_prompt_url).expect("parse agy prompt deeplink");
+    let agy_prompt_id =
+        import_prompt_from_deeplink(&state, agy_req).expect("import agy prompt from deeplink");
+    let agy_prompts = db.get_prompts("antigravity").expect("load agy prompts");
+    assert!(agy_prompts.contains_key(&agy_prompt_id));
 }

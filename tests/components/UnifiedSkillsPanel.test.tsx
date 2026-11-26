@@ -12,6 +12,12 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import UnifiedSkillsPanel, {
   type UnifiedSkillsPanelHandle,
 } from "@/components/skills/UnifiedSkillsPanel";
+import { ShareBasketDrawer } from "@/components/share/ShareBasketDrawer";
+import {
+  ShareBasketProvider,
+  useShareBasket,
+} from "@/contexts/ShareBasketContext";
+import { skillsApi } from "@/lib/api/skills";
 import type {
   InstalledSkill,
   SkillBackupEntry,
@@ -298,7 +304,7 @@ describe("UnifiedSkillsPanel", () => {
     expect(screen.getByTestId("skill-usage-trend")).toHaveTextContent("3");
   });
 
-  it("includes hidden agents in the skill total and stacked trend", () => {
+  it("includes hidden agents with recorded calls in the total, trend, and tooltip", async () => {
     installedSkillsMock = [makeInstalledSkill()];
     usageDataMock.day.records = [usageRecord("alpha-skill", 3)];
     render(
@@ -318,6 +324,14 @@ describe("UnifiedSkillsPanel", () => {
     expect(
       screen.getByRole("button", { name: /skills\.usage\.today/ }),
     ).toHaveTextContent("3");
+    const [firstBucket] = within(
+      screen.getByTestId("skill-usage-trend"),
+    ).getAllByRole("button");
+    await userEvent.setup().hover(firstBucket);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(within(tooltip).getByText("Codex").closest("div")).toHaveTextContent(
+      "3 skills.usage.times",
+    );
   });
 
   it("sorts by the selected period's total, keeps ties alphabetical and freezes order during scans", async () => {
@@ -488,6 +502,21 @@ describe("UnifiedSkillsPanel", () => {
       "bg-[#D97757]",
       "text-white",
     );
+
+    const [firstBucket] = within(trend).getAllByRole("button");
+    await user.hover(firstBucket);
+    const bucketTooltip = await screen.findByRole("tooltip");
+    const hermesRow = within(bucketTooltip).getByText("Hermes").closest("div");
+    expect(hermesRow).toHaveTextContent("0 skills.usage.times");
+    expect(hermesRow).toHaveClass("text-muted-foreground/75");
+    expect(hermesRow?.querySelector('[aria-hidden="true"]')).toHaveClass(
+      "bg-muted-foreground/40",
+    );
+    expect(bucketTooltip).not.toHaveTextContent("Antigravity");
+    expect(
+      within(bucketTooltip).getByText("Codex").closest("div"),
+    ).toHaveTextContent("3 skills.usage.times");
+    await user.unhover(firstBucket);
 
     const codex = screen.getByRole("button", { name: "Codex" });
     await user.hover(codex);
@@ -1598,6 +1627,150 @@ describe("UnifiedSkillsPanel", () => {
       resolveCheck({ data: [] });
       await Promise.resolve();
     });
+  });
+
+  it("places sharing before delete and opens local share when sharing a local Skill", async () => {
+    installedSkillsMock = [
+      makeInstalledSkill(),
+      makeInstalledSkill({
+        id: "local-skill",
+        name: "Local Skill",
+        directory: "local-skill",
+        repoOwner: undefined,
+        repoName: undefined,
+      }),
+    ];
+    skillUpdatesMock = [
+      { id: installedSkillsMock[0].id, name: "Alpha Skill", remoteHash: "h1" },
+    ];
+    render(
+      <ShareBasketProvider>
+        <UnifiedSkillsPanel currentApp="claude" onOpenDiscovery={() => {}} />
+        <ShareBasketDrawer />
+      </ShareBasketProvider>,
+    );
+
+    const shareButtons = screen.getAllByRole("button", {
+      name: "share.shareItem",
+    });
+    expect(shareButtons).toHaveLength(2);
+    const [repoShare, localShare] = shareButtons;
+    expect(repoShare).toBeEnabled();
+    expect(localShare).toBeEnabled();
+    expect(repoShare.nextElementSibling).toHaveAttribute(
+      "title",
+      "skills.uninstall",
+    );
+    expect(localShare.nextElementSibling).toHaveAttribute(
+      "title",
+      "skills.uninstall",
+    );
+    expect(repoShare.previousElementSibling).toHaveAttribute(
+      "title",
+      "skills.update",
+    );
+    expect(localShare.previousElementSibling).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(screen.getAllByTitle("skills.update")).toHaveLength(1);
+
+    await userEvent.setup().click(localShare);
+    const drawer = screen.getByRole("complementary", {
+      name: "share.localBasketTitle",
+    });
+    expect(within(drawer).getByText("Local Skill")).toBeInTheDocument();
+  });
+
+  it("locks the local source, exports the checked Skills, and restores the link draft and source filter", async () => {
+    const localSkill = (id: string, name: string) =>
+      makeInstalledSkill({
+        id: `local:${id}`,
+        directory: id,
+        name,
+        repoOwner: undefined,
+        repoName: undefined,
+      });
+    installedSkillsMock = [
+      makeInstalledSkill(),
+      localSkill("one", "Local One"),
+      localSkill("two", "Local Two"),
+    ];
+    const exportZip = vi
+      .spyOn(skillsApi, "exportLocalSkillsZip")
+      .mockResolvedValue(true);
+    function ShareModeControls() {
+      const { openBasket, openLocalBasket, closeBasket } = useShareBasket();
+      return (
+        <>
+          <button onClick={openLocalBasket}>Local Share</button>
+          <button onClick={openBasket}>Share Link</button>
+          <button onClick={closeBasket}>Close Share</button>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    try {
+      render(
+        <ShareBasketProvider>
+          <ShareModeControls />
+          <UnifiedSkillsPanel currentApp="claude" onOpenDiscovery={() => {}} />
+          <ShareBasketDrawer />
+        </ShareBasketProvider>,
+      );
+      const filters = () =>
+        screen.getByRole("button", { name: "skills.filter.triggerAriaLabel" });
+      await user.click(filters());
+      await user.click(screen.getByRole("option", { name: /owner\/repo/ }));
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "share.shareItem" }));
+      expect(
+        screen.getByRole("heading", { name: "Skills 1" }),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close Share" }));
+
+      await user.click(screen.getByRole("button", { name: "Local Share" }));
+      expect(screen.queryByText("Alpha Skill")).not.toBeInTheDocument();
+      expect(screen.getByText("Local One")).toBeInTheDocument();
+      expect(screen.getByText("Local Two")).toBeInTheDocument();
+      await user.click(filters());
+      const localSource = screen.getByRole("option", { name: /skills\.local/ });
+      expect(localSource).toBeDisabled();
+      expect(localSource).toHaveAttribute("aria-selected", "true");
+      expect(
+        screen.queryByRole("option", { name: /owner\/repo/ }),
+      ).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(
+        within(screen.getByTestId("skills-active-filter-strip")).queryByRole(
+          "button",
+        ),
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "share.selectAll" }));
+      expect(
+        screen.getByRole("heading", { name: "Skills 2" }),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "share.exportZip" }));
+      expect(exportZip).toHaveBeenCalledTimes(1);
+      expect(exportZip).toHaveBeenCalledWith(["local:one", "local:two"]);
+      expect(
+        screen.queryByRole("button", { name: "share.copyUrlOnly" }),
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Share Link" }));
+      expect(
+        screen.getByRole("heading", { name: "Skills 1" }),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("skills-active-filter-strip")).getByText(
+          "owner/repo",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Local One")).not.toBeInTheDocument();
+    } finally {
+      exportZip.mockRestore();
+    }
   });
 
   it("ignores stale update entries for uninstalled Skills", async () => {

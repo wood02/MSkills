@@ -68,8 +68,7 @@ pub enum SyncMethod {
 pub enum SkillStorageLocation {
     /// MSkills 管理目录 (~/.mskills/skills/)
     #[default]
-    // Older builds share settings.json and reset all settings on unknown values.
-    #[serde(rename = "cc_switch", alias = "mskills")]
+    #[serde(rename = "mskills")]
     MSkills,
     /// Agent Skills 统一标准目录 (~/.agents/skills/)
     Unified,
@@ -3714,51 +3713,6 @@ impl SkillService {
         Ok(())
     }
 
-    pub(crate) fn migrate_legacy_skill_links(db: &Arc<Database>) -> Result<()> {
-        let _state_guard = skill_state_write_guard();
-        let legacy_root = crate::config::get_home_dir().join(".cc-switch/skills");
-        for skill in db.get_all_installed_skills()?.values() {
-            let directory = Self::require_valid_directory(&skill.directory)?;
-            let old = legacy_root.join(&directory);
-            for app in AppType::all() {
-                // Pi enablement lives on disk, not in the database row.
-                if (!matches!(app, AppType::Pi) && !skill.apps.is_enabled_for(&app))
-                    || matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop)
-                {
-                    continue;
-                }
-                let dest = Self::get_app_skills_dir(&app)?.join(&directory);
-                let Ok(link) = fs::read_link(&dest) else {
-                    continue;
-                };
-                let resolved = if link.is_absolute() {
-                    link
-                } else {
-                    dest.parent().unwrap().join(link)
-                };
-                if matches!((resolved.canonicalize(), old.canonicalize()), (Ok(a), Ok(b)) if a == b)
-                {
-                    let source = Self::get_ssot_dir()?.join(&directory);
-                    if Self::compute_pi_deployment_hash(&source)?
-                        != Self::compute_pi_deployment_hash(&old)?
-                    {
-                        return Err(anyhow!("旧技能已变化，停止迁移: {directory}"));
-                    }
-                    // Restore the old link if creating the new deployment fails.
-                    Self::remove_path(&dest)?;
-                    if let Err(error) = Self::sync_to_app_dir(&directory, &app) {
-                        if dest.exists() || Self::is_symlink(&dest) {
-                            Self::remove_path(&dest)?;
-                        }
-                        Self::create_symlink(&old, &dest)?;
-                        return Err(error);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// 同步所有已启用的 Skills 到指定应用
     pub fn sync_to_app(db: &Arc<Database>, app: &AppType) -> Result<()> {
         let _state_guard = skill_state_read_guard();
@@ -4966,6 +4920,124 @@ impl SkillService {
     }
 
     // ========== 从 ZIP 文件安装 ==========
+
+    pub fn export_local_skills_zip(db: &Database, ids: &[String], path: &Path) -> Result<()> {
+        use crate::services::project::fs_safety::validate_skill_directory_name;
+
+        anyhow::ensure!(!ids.is_empty(), "Select at least one local Skill");
+        anyhow::ensure!(
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")),
+            "Choose a file name ending in .zip"
+        );
+
+        let _state_guard = skill_state_read_guard();
+        let ssot = Self::resolve_ssot_dir_no_create().canonicalize()?;
+        let parent = path
+            .parent()
+            .context("ZIP destination has no parent directory")?
+            .canonicalize()?;
+        anyhow::ensure!(
+            !parent.starts_with(&ssot),
+            "Save the ZIP outside the Skills storage directory"
+        );
+        let destination = parent.join(path.file_name().context("Missing ZIP file name")?);
+
+        let installed = db.get_all_installed_skills()?;
+        let mut directories = HashSet::new();
+        let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+        let mut writer = zip::ZipWriter::new(temp.as_file_mut());
+        let mut entry_count = 0;
+        let mut total_bytes = 0;
+        for id in ids {
+            let skill = installed
+                .get(id)
+                .with_context(|| format!("Skill is no longer installed: {id}"))?;
+            anyhow::ensure!(
+                [&skill.repo_owner, &skill.repo_name]
+                    .into_iter()
+                    .all(|value| value.as_deref().unwrap_or_default().trim().is_empty()),
+                "Only local Skills can be exported: {}",
+                skill.name
+            );
+            let directory = validate_skill_directory_name(&skill.directory)?;
+            if !directories.insert(directory.to_ascii_lowercase()) {
+                anyhow::bail!("Duplicate Skill directory: {directory}");
+            }
+            let source = ssot.join(&directory);
+            anyhow::ensure!(
+                fs::symlink_metadata(&source)?.is_dir()
+                    && fs::symlink_metadata(source.join("SKILL.md"))
+                        .is_ok_and(|meta| meta.is_file()),
+                "Skill directory must contain a regular SKILL.md: {directory}"
+            );
+            Self::write_skill_zip_entry(
+                &source,
+                &directory,
+                &mut writer,
+                &mut entry_count,
+                &mut total_bytes,
+            )
+            .with_context(|| format!("Could not package Skill {directory}"))?;
+        }
+        writer.finish()?;
+        temp.as_file().sync_all()?;
+        temp.persist(destination)?;
+        Ok(())
+    }
+
+    fn write_skill_zip_entry(
+        path: &Path,
+        name: &str,
+        writer: &mut zip::ZipWriter<&mut fs::File>,
+        entry_count: &mut usize,
+        total_bytes: &mut u64,
+    ) -> Result<()> {
+        use crate::services::project::fs_safety::validate_safe_segment;
+
+        *entry_count += 1;
+        anyhow::ensure!(
+            *entry_count <= MAX_ARCHIVE_ENTRIES,
+            "ZIP exceeds the installation limit of {MAX_ARCHIVE_ENTRIES} entries"
+        );
+        let meta = fs::symlink_metadata(path)?;
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        if meta.is_dir() {
+            Self::charge_archive_budget(total_bytes, DIRECTORY_BUDGET_COST)?;
+            writer.add_directory(format!("{name}/"), options)?;
+            for entry in fs::read_dir(path)? {
+                let entry = entry?;
+                let child = entry.file_name();
+                let child = child.to_str().context("Skill file name is not UTF-8")?;
+                validate_safe_segment(child)?;
+                Self::write_skill_zip_entry(
+                    &entry.path(),
+                    &format!("{name}/{child}"),
+                    writer,
+                    entry_count,
+                    total_bytes,
+                )?;
+            }
+        } else {
+            anyhow::ensure!(meta.is_file(), "Unsupported Skill file type: {name}");
+            #[cfg(unix)]
+            let options = {
+                use std::os::unix::fs::PermissionsExt;
+                options.unix_permissions(meta.permissions().mode() & 0o777)
+            };
+            writer.start_file(name, options)?;
+            let before = *total_bytes;
+            Self::copy_entry_within_budget(&mut fs::File::open(path)?, writer, total_bytes)?;
+            let written = *total_bytes - before;
+            Self::charge_archive_budget(
+                total_bytes,
+                FILE_ENTRY_BUDGET_COST.saturating_sub(written),
+            )?;
+        }
+        Ok(())
+    }
 
     /// 从本地 ZIP 文件安装 Skills
     ///
@@ -6313,6 +6385,52 @@ mod tests {
             format!("---\nname: {name}\ndescription: Test skill\n---\n"),
         )
         .expect("write SKILL.md");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn local_skills_zip_round_trips_through_existing_installer() -> Result<()> {
+        let temp = tempdir()?;
+        let path = temp.path().join("shared.zip");
+        let ids = vec!["local:alpha".to_string(), "local:beta".to_string()];
+        {
+            let export_home = tempdir()?;
+            let _home = TestHomeGuard::set(export_home.path());
+            let _location = StorageLocationGuard::set(SkillStorageLocation::MSkills);
+            let db = Database::memory()?;
+            let root = SkillService::get_ssot_dir()?;
+            for directory in ["alpha", "beta", "unselected"] {
+                write_skill(&root.join(directory), directory);
+                db.save_skill(&poisoned_skill(&format!("local:{directory}"), directory))?;
+            }
+            fs::create_dir(root.join("alpha/references"))?;
+            fs::write(root.join("alpha/references/example.md"), "example")?;
+            let mut remote = poisoned_skill("owner/repo:remote", "remote");
+            remote.repo_owner = Some("owner".into());
+            remote.repo_name = Some("repo".into());
+            db.save_skill(&remote)?;
+
+            SkillService::export_local_skills_zip(&db, &ids, &path)?;
+            let original = fs::read(&path)?;
+            let error =
+                SkillService::export_local_skills_zip(&db, &[ids[0].clone(), remote.id], &path)
+                    .unwrap_err();
+            assert!(error.to_string().contains("Only local Skills"));
+            assert_eq!(fs::read(&path)?, original);
+        }
+        let import_home = tempdir()?;
+        let _home = TestHomeGuard::set(import_home.path());
+        let _location = StorageLocationGuard::set(SkillStorageLocation::MSkills);
+        let db = Arc::new(Database::memory()?);
+        let installed = SkillService::install_from_zip(&db, &path, &AppType::Claude)?;
+        assert_eq!(installed.len(), 2);
+        assert!(installed.iter().all(|skill| ids.contains(&skill.id)));
+        let root = SkillService::get_ssot_dir()?;
+        assert_eq!(
+            fs::read_to_string(root.join("alpha/references/example.md"))?,
+            "example"
+        );
+        Ok(())
     }
 
     #[test]
@@ -7722,42 +7840,6 @@ mod tests {
             content_hash: None,
             updated_at: 0,
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    #[serial_test::serial]
-    fn legacy_skill_link_migration_preserves_unmanaged_links() {
-        let home = tempfile::tempdir().unwrap();
-        let _home = TestHomeGuard::set(home.path());
-        let _storage = StorageLocationGuard::set(SkillStorageLocation::MSkills);
-        let db = Arc::new(Database::memory().unwrap());
-        let mut skill = poisoned_skill("local:test", "test");
-        skill.apps = SkillApps::only(&AppType::Pi);
-        db.save_skill(&skill).unwrap();
-        let old = home.path().join(".cc-switch/skills/test");
-        let new = home.path().join(".mskills/skills/test");
-        fs::create_dir_all(&old).unwrap();
-        fs::create_dir_all(&new).unwrap();
-        fs::write(old.join("SKILL.md"), "# Test").unwrap();
-        fs::write(new.join("SKILL.md"), "# Test").unwrap();
-        let dest = SkillService::get_app_skills_dir(&AppType::Pi)
-            .unwrap()
-            .join("test");
-        fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&old, &dest).unwrap();
-        SkillService::migrate_legacy_skill_links(&db).unwrap();
-        assert_eq!(dest.canonicalize().unwrap(), new.canonicalize().unwrap());
-        assert!(old.join("SKILL.md").exists());
-        SkillService::remove_path(&dest).unwrap();
-        let unmanaged = home.path().join("unmanaged");
-        fs::create_dir(&unmanaged).unwrap();
-        std::os::unix::fs::symlink(&unmanaged, &dest).unwrap();
-        SkillService::migrate_legacy_skill_links(&db).unwrap();
-        assert_eq!(
-            dest.canonicalize().unwrap(),
-            unmanaged.canonicalize().unwrap()
-        );
     }
 
     #[test]

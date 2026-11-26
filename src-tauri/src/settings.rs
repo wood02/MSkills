@@ -113,19 +113,28 @@ pub struct WebDavSyncStatus {
     pub last_remote_manifest_hash: Option<String>,
 }
 
-fn legacy_remote_root() -> String {
-    crate::compat::LEGACY_SYNC_ROOT.to_string()
-}
-
 fn deserialize_remote_root<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = String::deserialize(deserializer)?;
     Ok(if value.trim().is_empty() {
-        legacy_remote_root()
+        default_remote_root()
     } else {
         value
+    })
+}
+
+fn deserialize_skill_storage_location<'de, D>(
+    deserializer: D,
+) -> Result<SkillStorageLocation, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(match value.as_deref() {
+        Some("unified") => SkillStorageLocation::Unified,
+        _ => SkillStorageLocation::MSkills,
     })
 }
 
@@ -151,7 +160,7 @@ pub struct WebDavSyncSettings {
     #[serde(default)]
     pub password: String,
     #[serde(
-        default = "legacy_remote_root",
+        default = "default_remote_root",
         deserialize_with = "deserialize_remote_root"
     )]
     pub remote_root: String,
@@ -233,7 +242,7 @@ pub struct S3SyncSettings {
     #[serde(default)]
     pub endpoint: String,
     #[serde(
-        default = "legacy_remote_root",
+        default = "default_remote_root",
         deserialize_with = "deserialize_remote_root"
     )]
     pub remote_root: String,
@@ -443,7 +452,7 @@ pub struct AppSettings {
     #[serde(default)]
     pub skill_sync_method: SyncMethod,
     /// Skill 存储位置：mskills（默认）或 unified（~/.agents/skills/）
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_skill_storage_location")]
     pub skill_storage_location: SkillStorageLocation,
     /// Skills 调用量/Token 周统计口径：rolling_7d（近 7 天，默认）或 calendar_week（本周）
     #[serde(default)]
@@ -1081,32 +1090,44 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn legacy_skill_storage_and_remote_paths_are_preserved() {
+    fn skill_storage_and_remote_paths_use_mskills_defaults() {
         use crate::services::skill::SkillStorageLocation;
-        let legacy: super::AppSettings =
-            serde_json::from_value(serde_json::json!({"skillStorageLocation": "cc_switch"}))
-                .unwrap();
-        assert_eq!(legacy.skill_storage_location, SkillStorageLocation::MSkills);
-        // Keep writing the value older builds can parse.
-        assert_eq!(
-            serde_json::to_value(legacy).unwrap()["skillStorageLocation"],
-            "cc_switch"
-        );
-        let renamed: super::AppSettings =
+        let mskills: super::AppSettings =
             serde_json::from_value(serde_json::json!({"skillStorageLocation": "mskills"})).unwrap();
         assert_eq!(
-            renamed.skill_storage_location,
+            mskills.skill_storage_location,
             SkillStorageLocation::MSkills
         );
-        let legacy_sync: super::WebDavSyncSettings =
+        assert_eq!(
+            serde_json::to_value(&mskills).unwrap()["skillStorageLocation"],
+            "mskills"
+        );
+        let unified: super::AppSettings =
+            serde_json::from_value(serde_json::json!({"skillStorageLocation": "unified"})).unwrap();
+        assert_eq!(
+            unified.skill_storage_location,
+            SkillStorageLocation::Unified
+        );
+        assert_eq!(
+            serde_json::to_value(&unified).unwrap()["skillStorageLocation"],
+            "unified"
+        );
+        let unknown: super::AppSettings =
+            serde_json::from_value(serde_json::json!({"skillStorageLocation": "unknown_legacy"}))
+                .unwrap();
+        assert_eq!(
+            unknown.skill_storage_location,
+            SkillStorageLocation::MSkills
+        );
+        let default_sync: super::WebDavSyncSettings =
             serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(legacy_sync.remote_root, crate::compat::LEGACY_SYNC_ROOT);
+        assert_eq!(default_sync.remote_root, "mskills-sync");
         let blank_sync: super::WebDavSyncSettings =
             serde_json::from_value(serde_json::json!({"remoteRoot": "  "})).unwrap();
-        assert_eq!(blank_sync.remote_root, crate::compat::LEGACY_SYNC_ROOT);
+        assert_eq!(blank_sync.remote_root, "mskills-sync");
         let s3: super::S3SyncSettings =
             serde_json::from_value(serde_json::json!({"remoteRoot": ""})).unwrap();
-        assert_eq!(s3.remote_root, crate::compat::LEGACY_SYNC_ROOT);
+        assert_eq!(s3.remote_root, "mskills-sync");
         assert_eq!(
             super::WebDavSyncSettings::default().remote_root,
             "mskills-sync"

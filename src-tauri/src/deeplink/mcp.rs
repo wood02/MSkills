@@ -4,12 +4,14 @@
 
 use super::utils::decode_base64_param;
 use super::DeepLinkImportRequest;
-use crate::app_config::{McpApps, McpServer};
+use crate::app_config::{AppType, McpApps, McpServer};
 use crate::error::AppError;
 use crate::services::McpService;
 use crate::store::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::str::FromStr;
 
 /// MCP import result
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,6 +21,9 @@ pub struct McpImportResult {
     pub imported_count: usize,
     /// IDs of successfully imported MCP servers
     pub imported_ids: Vec<String>,
+    /// IDs skipped by conflict policy
+    #[serde(default)]
+    pub skipped_ids: Vec<String>,
     /// Failed imports with error messages
     pub failed: Vec<McpImportError>,
 }
@@ -36,7 +41,10 @@ pub struct McpImportError {
 /// Import MCP servers from deep link request
 ///
 /// This function handles batch import of MCP servers from standard MCP JSON format.
-/// If a server already exists, only the apps flags are merged (existing config preserved).
+/// Conflict policies per server ID:
+/// - "skip": leave existing server untouched
+/// - "overwrite": replace existing `server` spec while merging target apps
+/// - "merge" (default): keep existing `server` spec and merge target apps
 pub fn import_mcp_from_deeplink(
     state: &AppState,
     request: DeepLinkImportRequest,
@@ -88,37 +96,66 @@ pub fn import_mcp_from_deeplink(
         ));
     }
 
-    // Get existing servers to check for duplicates
+    import_mcp_servers_iter(
+        state,
+        &target_apps,
+        mcp_servers.iter().map(|(k, v)| (k.as_str(), v)),
+        request.conflict_policies.as_ref(),
+    )
+}
+
+pub(crate) fn import_mcp_servers_iter<'a, I>(
+    state: &AppState,
+    target_apps: &McpApps,
+    servers: I,
+    conflict_policies: Option<&HashMap<String, String>>,
+) -> Result<McpImportResult, AppError>
+where
+    I: IntoIterator<Item = (&'a str, &'a Value)>,
+{
     let existing_servers = state.db.get_all_mcp_servers()?;
 
-    // Import each MCP server
     let mut imported_ids = Vec::new();
+    let mut skipped_ids = Vec::new();
     let mut failed = Vec::new();
 
-    for (id, server_spec) in mcp_servers.iter() {
-        // Check if server already exists
-        let server = if let Some(existing) = existing_servers.get(id) {
-            // Server exists - merge apps only, keep other fields unchanged
-            log::info!("MCP server '{id}' already exists, merging apps only");
+    for (id, server_spec) in servers {
+        let policy = conflict_policies
+            .and_then(|map| map.get(id))
+            .map(String::as_str)
+            .unwrap_or("merge");
 
-            let merged_apps = merge_mcp_apps(&existing.apps, &target_apps);
+        let server = if let Some(existing) = existing_servers.get(id) {
+            if policy == "skip" {
+                log::info!("Skipping MCP server '{id}' due to conflict policy");
+                skipped_ids.push(id.to_string());
+                continue;
+            }
+
+            let merged_apps = merge_mcp_apps(&existing.apps, target_apps);
+            let next_spec = if policy == "overwrite" {
+                log::info!("MCP server '{id}' already exists, overwriting spec per policy");
+                server_spec.clone()
+            } else {
+                log::info!("MCP server '{id}' already exists, merging apps only");
+                existing.server.clone()
+            };
 
             McpServer {
                 id: existing.id.clone(),
                 name: existing.name.clone(),
-                server: existing.server.clone(), // Keep existing server config
-                apps: merged_apps,               // Merged apps
+                server: next_spec,
+                apps: merged_apps,
                 description: existing.description.clone(),
                 homepage: existing.homepage.clone(),
                 docs: existing.docs.clone(),
                 tags: existing.tags.clone(),
             }
         } else {
-            // New server - create with provided config
             log::info!("Creating new MCP server: {id}");
             McpServer {
-                id: id.clone(),
-                name: id.clone(),
+                id: id.to_string(),
+                name: id.to_string(),
                 server: server_spec.clone(),
                 apps: target_apps.clone(),
                 description: None,
@@ -130,12 +167,12 @@ pub fn import_mcp_from_deeplink(
 
         match McpService::upsert_server(state, server) {
             Ok(_) => {
-                imported_ids.push(id.clone());
+                imported_ids.push(id.to_string());
                 log::info!("Successfully imported/updated MCP server: {id}");
             }
             Err(e) => {
                 failed.push(McpImportError {
-                    id: id.clone(),
+                    id: id.to_string(),
                     error: format!("{e}"),
                 });
                 log::warn!("Failed to import MCP server '{id}': {e}");
@@ -146,43 +183,37 @@ pub fn import_mcp_from_deeplink(
     Ok(McpImportResult {
         imported_count: imported_ids.len(),
         imported_ids,
+        skipped_ids,
         failed,
     })
 }
 
 /// Parse apps string into McpApps struct
 pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
-    let mut apps = McpApps {
-        claude: false,
-        codex: false,
-        gemini: false,
-        grokbuild: false,
-        opencode: false,
-        hermes: false,
-        mcode: false,
-        dsh: false,
-        antigravity: false,
-    };
+    let mut apps = McpApps::default();
 
     for app in apps_str.split(',') {
-        match app.trim() {
-            "claude" => apps.claude = true,
-            "codex" => apps.codex = true,
-            "gemini" => apps.gemini = true,
-            "grokbuild" | "grok" => apps.grokbuild = true,
-            "opencode" => apps.opencode = true,
-            "openclaw" => {
+        let trimmed = app.trim();
+        let app_type = AppType::from_str(trimmed)
+            .map_err(|_| AppError::InvalidInput(format!("Invalid app in 'apps': {trimmed}")))?;
+        match app_type {
+            AppType::Claude
+            | AppType::Codex
+            | AppType::Gemini
+            | AppType::Antigravity
+            | AppType::GrokBuild
+            | AppType::OpenCode
+            | AppType::Hermes
+            | AppType::Mcode
+            | AppType::Dsh => apps.set_enabled_for(&app_type, true),
+            AppType::OpenClaw => {
                 // OpenClaw doesn't support MCP, ignore silently
                 log::debug!("OpenClaw doesn't support MCP, ignoring in apps parameter");
             }
-            "hermes" => apps.hermes = true,
-            "mcode" => apps.mcode = true,
-            "dsh" => apps.dsh = true,
-            "antigravity" | "agy" => apps.antigravity = true,
-            other => {
+            AppType::Pi | AppType::ClaudeDesktop => {
                 return Err(AppError::InvalidInput(format!(
-                    "Invalid app in 'apps': {other}"
-                )))
+                    "Invalid app in 'apps': {trimmed}"
+                )));
             }
         }
     }
@@ -217,9 +248,12 @@ mod tests {
         let target = McpApps {
             codex: true,
             gemini: true,
+            antigravity: true,
             grokbuild: true,
             opencode: true,
             hermes: true,
+            mcode: true,
+            dsh: true,
             ..McpApps::default()
         };
         let merged = merge_mcp_apps(&existing, &target);
@@ -227,8 +261,11 @@ mod tests {
         assert!(merged.claude);
         assert!(merged.codex);
         assert!(merged.gemini);
+        assert!(merged.antigravity);
         assert!(merged.grokbuild);
         assert!(merged.opencode);
         assert!(merged.hermes);
+        assert!(merged.mcode);
+        assert!(merged.dsh);
     }
 }

@@ -342,7 +342,7 @@ export const skillsApi = {
 
   /** 迁移 Skill 存储位置 */
   async migrateStorage(
-    target: "cc_switch" | "unified",
+    target: "mskills" | "unified",
   ): Promise<MigrationResult> {
     return await invoke("migrate_skill_storage", { target });
   },
@@ -391,7 +391,11 @@ export const skillsApi = {
     return await invoke("remove_skill_repo", { owner, name });
   },
 
-  // ========== ZIP 安装 ==========
+  // ========== ZIP 分享和安装 ==========
+
+  async exportLocalSkillsZip(ids: string[]): Promise<boolean> {
+    return await invoke("export_local_skills_zip", { ids });
+  },
 
   /** 打开 ZIP 文件选择对话框 */
   async openZipFileDialog(): Promise<string | null> {

@@ -28,6 +28,7 @@ interface AppCountBarProps {
   onToggleAll?: (app: AppId, enabled: boolean) => void | Promise<void>;
   pendingApp?: AppId | null;
   disabled?: boolean;
+  hideAppLabels?: boolean;
 }
 
 const HOVER_OPEN_DELAY_MS = 80;
@@ -46,6 +47,7 @@ export const AppCountBar: React.FC<AppCountBarProps> = ({
   onToggleAll,
   pendingApp,
   disabled = false,
+  hideAppLabels = false,
 }) => {
   const { t } = useTranslation();
   const [hoveredApp, setHoveredApp] = useState<AppId | null>(null);
@@ -157,17 +159,21 @@ export const AppCountBar: React.FC<AppCountBarProps> = ({
         <Badge
           key={app}
           variant="secondary"
+          title={hideAppLabels ? label : undefined}
           className={cn(
-            "h-7 gap-1.5 rounded-lg border pl-1.5 pr-2.5 text-xs",
+            "h-7 gap-1.5 rounded-lg border pl-1.5 text-xs",
+            hideAppLabels ? "pr-2" : "pr-2.5",
             idle
               ? "border-border/70 bg-muted/65 text-muted-foreground"
               : APP_ICON_MAP[app].badgeClass,
           )}
         >
           {iconTile}
-          <span data-app-label={label} className="font-medium opacity-90">
-            {label}
-          </span>
+          {!hideAppLabels && (
+            <span data-app-label={label} className="font-medium opacity-90">
+              {label}
+            </span>
+          )}
           <span className="ml-0.5 font-semibold tabular-nums">
             {formatCount?.(app, count) ?? count}
           </span>
@@ -214,12 +220,14 @@ export const AppCountBar: React.FC<AppCountBarProps> = ({
                     : "none"
             }
             disabled={disabled || bulkTotalCount === 0 || hasPendingBulkToggle}
+            title={hideAppLabels ? label : undefined}
             onMouseEnter={() => scheduleOpen(app)}
             onMouseLeave={scheduleClose}
             onClick={() => triggerBulkToggle(app, !allEnabled)}
             className={cn(
               badgeVariants({ variant: "secondary" }),
-              "h-7 shrink-0 cursor-pointer select-none whitespace-nowrap gap-1.5 rounded-lg border pl-1.5 pr-2.5 text-xs transition-colors focus:ring-0 focus:ring-offset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed",
+              "h-7 shrink-0 cursor-pointer select-none whitespace-nowrap gap-1.5 rounded-lg border pl-1.5 text-xs transition-colors focus:ring-0 focus:ring-offset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed",
+              hideAppLabels ? "pr-2" : "pr-2.5",
               idle
                 ? "border-border/70 bg-muted/65 text-muted-foreground hover:bg-muted hover:text-foreground"
                 : APP_ICON_MAP[app].badgeClass,
@@ -227,9 +235,11 @@ export const AppCountBar: React.FC<AppCountBarProps> = ({
             )}
           >
             {iconTile}
-            <span data-app-label={label} className="font-medium opacity-90">
-              {label}
-            </span>
+            {!hideAppLabels && (
+              <span data-app-label={label} className="font-medium opacity-90">
+                {label}
+              </span>
+            )}
             <span className="ml-0.5 inline-flex items-baseline gap-1 font-semibold tabular-nums">
               {formatCount?.(app, count) ?? count}
             </span>

@@ -63,6 +63,12 @@ import { SkillUpdateNoticeBanner } from "./SkillUpdateNoticeBanner";
 import { CreateSkillDialog } from "./CreateSkillDialog";
 import { ImportSkillsDialog } from "./ImportSkillsDialog";
 import { RestoreSkillsDialog } from "./RestoreSkillsDialog";
+import { ShareSelectionBar } from "@/components/share/ShareSelectionBar";
+import {
+  isLocalShareSkill,
+  useShareBasket,
+} from "@/contexts/ShareBasketContext";
+import { isShareableSkill } from "@/utils/shareLink";
 
 const IMPORT_SKILLS_APP_IDS = SKILLS_APP_IDS.filter((app) => app !== "pi");
 
@@ -169,6 +175,8 @@ const UnifiedSkillsPanel = React.forwardRef<
     onUpdateNoticeVisibleChange,
   } = props;
   const { t } = useTranslation();
+  const shareBasket = useShareBasket();
+  const { isLocalShare } = shareBasket;
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     title: string;
@@ -384,7 +392,7 @@ const UnifiedSkillsPanel = React.forwardRef<
   }, [applicableSkillUpdates]);
 
   const activeOnlyUpdatable =
-    onlyUpdatableFilter && applicableSkillUpdates.length > 0;
+    !isLocalShare && onlyUpdatableFilter && applicableSkillUpdates.length > 0;
 
   const showUpdateSlot =
     applicableSkillUpdates.length > 0 &&
@@ -411,6 +419,10 @@ const UnifiedSkillsPanel = React.forwardRef<
   const hasLocalSkills = (skills ?? []).some(
     (skill) => getSkillSource(skill) === "local",
   );
+  const sourceSkills = useMemo(
+    () => (isLocalShare ? skills?.filter(isLocalShareSkill) : skills),
+    [isLocalShare, skills],
+  );
   // Plugin Skills come back from the backend as `plugin:skill`; they have no group.
   const allPluginSkillNames = useMemo(() => {
     const names = new Set<string>();
@@ -425,15 +437,20 @@ const UnifiedSkillsPanel = React.forwardRef<
     return names;
   }, [usage.data?.snapshots]);
   // 选中的仓库被卸载干净后自动剔除无效项，避免列表莫名为空
-  const activeSourceFilters = useMemo(
-    () =>
-      sourceFilters.filter((source) => {
-        if (source === "plugins") return allPluginSkillNames.size > 0;
-        if (source === "local") return hasLocalSkills;
-        return repoSources.includes(source);
-      }),
-    [sourceFilters, allPluginSkillNames.size, hasLocalSkills, repoSources],
-  );
+  const activeSourceFilters = useMemo(() => {
+    if (isLocalShare) return ["local"];
+    return sourceFilters.filter((source) => {
+      if (source === "plugins") return allPluginSkillNames.size > 0;
+      if (source === "local") return hasLocalSkills;
+      return repoSources.includes(source);
+    });
+  }, [
+    isLocalShare,
+    sourceFilters,
+    allPluginSkillNames.size,
+    hasLocalSkills,
+    repoSources,
+  ]);
   const activeRegularSources = useMemo(
     () => activeSourceFilters.filter((source) => source !== "plugins"),
     [activeSourceFilters],
@@ -461,6 +478,7 @@ const UnifiedSkillsPanel = React.forwardRef<
   const activeAppLogic: SkillAppLogic = appLogic === "and" ? "and" : "or";
 
   const handleToggleSourceFilter = (source: string) => {
+    if (isLocalShare) return;
     if (source === "all") {
       setSourceFilters([]);
       return;
@@ -478,7 +496,7 @@ const UnifiedSkillsPanel = React.forwardRef<
   };
 
   const stripPluginsSource = () => {
-    if (sourceFilters.includes("plugins")) {
+    if (!isLocalShare && sourceFilters.includes("plugins")) {
       setSourceFilters(sourceFilters.filter((item) => item !== "plugins"));
     }
   };
@@ -518,7 +536,7 @@ const UnifiedSkillsPanel = React.forwardRef<
   };
 
   const handleClearFiltersOnly = () => {
-    setSourceFilters([]);
+    if (!isLocalShare) setSourceFilters([]);
     setEnableFilter("all");
     setCallFilter("all");
     setAppFilters([]);
@@ -526,7 +544,7 @@ const UnifiedSkillsPanel = React.forwardRef<
 
   const handleClearAllFilters = () => {
     setSearchQuery("");
-    setSourceFilters([]);
+    if (!isLocalShare) setSourceFilters([]);
     setEnableFilter("all");
     setCallFilter("all");
     setAppFilters([]);
@@ -544,15 +562,15 @@ const UnifiedSkillsPanel = React.forwardRef<
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
 
   const filteredSkills = useMemo(() => {
-    if (!skills || (!activeOnlyUpdatable && isOnlyPluginsSource)) {
+    if (!sourceSkills || (!activeOnlyUpdatable && isOnlyPluginsSource)) {
       return [];
     }
 
     let baseSkills = activeOnlyUpdatable
-      ? skills.filter((skill) => Boolean(updatesMap[skill.id]))
+      ? sourceSkills.filter((skill) => Boolean(updatesMap[skill.id]))
       : activeSourceFilters.length === 0
-        ? skills
-        : skills.filter((skill) =>
+        ? sourceSkills
+        : sourceSkills.filter((skill) =>
             activeRegularSources.includes(getSkillSource(skill)),
           );
 
@@ -591,7 +609,7 @@ const UnifiedSkillsPanel = React.forwardRef<
     activeSourceFilters.length,
     isOnlyPluginsSource,
     normalizedSearchQuery,
-    skills,
+    sourceSkills,
     updatesMap,
     usageRecords,
     visibleSkillAppIds,
@@ -652,6 +670,7 @@ const UnifiedSkillsPanel = React.forwardRef<
       return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
     });
   }, [filteredSkills, sortOrder, usageRecords, usageMode]);
+  const reserveUpdateSpace = sortedSkills.some((skill) => updatesMap[skill.id]);
 
   // Descriptions keyed by `plugin` and `plugin:skill`.
   const { pluginDescriptions, pluginSources } = useMemo(() => {
@@ -1229,31 +1248,32 @@ const UnifiedSkillsPanel = React.forwardRef<
     checkUpdates: handleCheckUpdates,
   }));
 
-  const updateNoticeSlot = showUpdateSlot ? (
-    <SkillUpdateNoticeBanner
-      updates={applicableSkillUpdates}
-      skills={skills}
-      isUpdatingAll={isUpdatingAll}
-      updateProgress={updateProgress}
-      chipsExpanded={updateChipsExpanded}
-      onToggleChipsExpanded={() => setUpdateChipsExpanded((prev) => !prev)}
-      onlyUpdatableActive={activeOnlyUpdatable}
-      onToggleOnlyUpdatable={handleToggleOnlyUpdatable}
-      onUpdateAll={handleUpdateAll}
-      onDismiss={() => {
-        setUpdateNoticeDismissed(true);
-        setOnlyUpdatableFilter(false);
-      }}
-      onPreviewSkill={(matchedSkill) => {
-        setEditPreview(false);
-        setPreviewSkill(matchedSkill);
-      }}
-      interactionBlocked={interactionBlocked}
-    />
-  ) : null;
+  const updateNoticeSlot =
+    showUpdateSlot && !isLocalShare ? (
+      <SkillUpdateNoticeBanner
+        updates={applicableSkillUpdates}
+        skills={skills}
+        isUpdatingAll={isUpdatingAll}
+        updateProgress={updateProgress}
+        chipsExpanded={updateChipsExpanded}
+        onToggleChipsExpanded={() => setUpdateChipsExpanded((prev) => !prev)}
+        onlyUpdatableActive={activeOnlyUpdatable}
+        onToggleOnlyUpdatable={handleToggleOnlyUpdatable}
+        onUpdateAll={handleUpdateAll}
+        onDismiss={() => {
+          setUpdateNoticeDismissed(true);
+          setOnlyUpdatableFilter(false);
+        }}
+        onPreviewSkill={(matchedSkill) => {
+          setEditPreview(false);
+          setPreviewSkill(matchedSkill);
+        }}
+        interactionBlocked={interactionBlocked}
+      />
+    ) : null;
 
   const { sourceCounts, enableCounts, callCounts, appCounts } = useMemo(() => {
-    const queryMatchedSkills = (skills ?? []).filter((skill) =>
+    const queryMatchedSkills = (sourceSkills ?? []).filter((skill) =>
       matchesSkillQuery(skill, normalizedSearchQuery),
     );
     const queryMatchedPlugins = [...allPluginSkillNames].filter((name) =>
@@ -1383,7 +1403,7 @@ const UnifiedSkillsPanel = React.forwardRef<
     normalizedSearchQuery,
     pluginDescriptions,
     repoSources,
-    skills,
+    sourceSkills,
     usageRecords,
     visibleSkillAppIds,
   ]);
@@ -1392,6 +1412,7 @@ const UnifiedSkillsPanel = React.forwardRef<
     <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden">
       <AppCountBar
         totalLabel=""
+        hideAppLabels={shareBasket.isOpen}
         leading={
           <TooltipProvider delayDuration={250} skipDelayDuration={0}>
             <div
@@ -1531,13 +1552,14 @@ const UnifiedSkillsPanel = React.forwardRef<
         totalCount={filteredSkills.length}
         onToggleAll={handleToggleAll}
         pendingApp={pendingApp}
-        disabled={interactionBlocked}
+        disabled={interactionBlocked || isLocalShare}
       />
 
       <SkillsFilterToolbar
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         sourceFilters={activeSourceFilters}
+        sourceLocked={isLocalShare}
         onToggleSourceFilter={handleToggleSourceFilter}
         enableFilter={activeEnableFilter}
         onEnableFilterChange={handleEnableFilterChange}
@@ -1580,7 +1602,10 @@ const UnifiedSkillsPanel = React.forwardRef<
         )}
         appCounts={appCounts}
         shownCount={filteredSkills.length + pluginSkillNames.size}
-        totalCount={(skills?.length ?? 0) + allPluginSkillNames.size}
+        totalCount={
+          (sourceSkills?.length ?? 0) +
+          (isLocalShare ? 0 : allPluginSkillNames.size)
+        }
         sortOrder={sortOrder}
         onSortOrderChange={setSortOrder}
         usageMode={usageMode}
@@ -1602,6 +1627,10 @@ const UnifiedSkillsPanel = React.forwardRef<
             <div className="text-center py-12 text-muted-foreground">
               {t("skills.loading")}
             </div>
+          ) : isLocalShare && !sourceSkills?.length ? (
+            <p className="py-12 text-center text-sm text-muted-foreground">
+              {t("share.noLocalSkills")}
+            </p>
           ) : !skills || skills.length === 0 ? (
             <div className="text-center py-12">
               <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
@@ -1648,7 +1677,7 @@ const UnifiedSkillsPanel = React.forwardRef<
                     {t("skills.noInstalledSearchResults")}
                   </p>
                   {(normalizedSearchQuery ||
-                    activeSourceFilters.length > 0 ||
+                    (!isLocalShare && activeSourceFilters.length > 0) ||
                     activeEnableFilter !== "all" ||
                     activeCallFilter !== "all" ||
                     activeAppFilters.length > 0) && (
@@ -1666,6 +1695,29 @@ const UnifiedSkillsPanel = React.forwardRef<
             </>
           ) : (
             <TooltipProvider delayDuration={300}>
+              {shareBasket.isOpen &&
+                (() => {
+                  const shareableSkills = sortedSkills.filter(
+                    isLocalShare ? isLocalShareSkill : isShareableSkill,
+                  );
+                  const selectedInView = shareableSkills.filter((s) =>
+                    shareBasket.isSkillSelected(s.id),
+                  ).length;
+                  return (
+                    <ShareSelectionBar
+                      selectedCount={selectedInView}
+                      totalCount={shareableSkills.length}
+                      onSelectAll={() =>
+                        shareBasket.selectAllSkills(shareableSkills)
+                      }
+                      onDeselectAll={() =>
+                        shareBasket.deselectSkills(
+                          shareableSkills.map((s) => s.id),
+                        )
+                      }
+                    />
+                  );
+                })()}
               <div className="rounded-xl border border-border-default overflow-hidden">
                 {updateNoticeSlot}
                 {sortedSkills.map((skill, index) => (
@@ -1673,6 +1725,7 @@ const UnifiedSkillsPanel = React.forwardRef<
                     key={skill.id}
                     skill={skill}
                     hasUpdate={!!updatesMap[skill.id]}
+                    reserveUpdateSpace={reserveUpdateSpace}
                     isUpdating={
                       updateSkillMutation.isPending &&
                       updateSkillMutation.variables === skill.id

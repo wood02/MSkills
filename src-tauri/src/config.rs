@@ -20,7 +20,7 @@ use crate::error::AppError;
 /// 为了让 Windows CI/本地测试能稳定隔离真实用户数据，可通过 `MSKILLS_TEST_HOME`
 /// 显式覆盖 home dir（仅用于测试/调试场景）。
 pub fn get_home_dir() -> PathBuf {
-    if let Ok(home) = crate::compat::env_var("MSKILLS_TEST_HOME") {
+    if let Ok(home) = std::env::var("MSKILLS_TEST_HOME") {
         let trimmed = home.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
@@ -250,14 +250,12 @@ pub fn get_app_config_dir() -> PathBuf {
     #[cfg(windows)]
     {
         let default_db = default_dir.join("mskills.db");
-        if !default_db.exists() && !default_dir.join(crate::compat::LEGACY_DATABASE).exists() {
+        if !default_db.exists() {
             if let Ok(home_env) = std::env::var("HOME") {
                 let trimmed = home_env.trim();
                 if !trimmed.is_empty() {
                     let legacy_dir = PathBuf::from(trimmed).join(".mskills");
-                    if legacy_dir.join("mskills.db").exists()
-                        || legacy_dir.join(crate::compat::LEGACY_DATABASE).exists()
-                    {
+                    if legacy_dir.join("mskills.db").exists() {
                         log::info!(
                             "Detected v3.10.3 legacy database at {}, using it instead of {}",
                             legacy_dir.display(),

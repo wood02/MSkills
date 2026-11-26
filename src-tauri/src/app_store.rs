@@ -1,7 +1,6 @@
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
-use tauri::Manager;
 use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
@@ -27,28 +26,7 @@ pub fn get_app_config_dir_override() -> Option<PathBuf> {
     override_cache().read().ok()?.clone()
 }
 
-fn legacy_override_from_previous_app(dir: &std::path::Path) -> Option<Value> {
-    if dir.join("app_paths.json").exists() {
-        return None;
-    }
-    let legacy = dir.parent()?.join("com.ccswitch.desktop/app_paths.json");
-    let text = std::fs::read_to_string(&legacy).ok()?;
-    let data: Value = match serde_json::from_str(&text) {
-        Ok(data) => data,
-        Err(error) => {
-            log::warn!("旧目录设置无法解析: {error}");
-            return None;
-        }
-    };
-    data.get(STORE_KEY_APP_CONFIG_DIR).cloned()
-}
-
 fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let legacy_override = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .and_then(|dir| legacy_override_from_previous_app(&dir));
     let store = match app.store_builder("app_paths.json").build() {
         Ok(store) => store,
         Err(e) => {
@@ -57,12 +35,6 @@ fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
         }
     };
 
-    if let Some(value) = legacy_override {
-        store.set(STORE_KEY_APP_CONFIG_DIR, value);
-        if let Err(error) = store.save() {
-            log::warn!("保存迁移后的数据目录设置失败: {error}");
-        }
-    }
     match store.get(STORE_KEY_APP_CONFIG_DIR) {
         Some(Value::String(path_str)) => {
             let path_str = path_str.trim();
@@ -160,32 +132,4 @@ pub fn migrate_app_config_dir_from_settings(app: &tauri::AppHandle) -> Result<()
 
     let _ = refresh_app_config_dir_override(app);
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn legacy_custom_directory_is_imported_only_before_new_store_exists() {
-        let root = tempfile::tempdir().unwrap();
-        let old = root.path().join("com.ccswitch.desktop");
-        let current = root.path().join("com.mskills.desktop");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::create_dir_all(&current).unwrap();
-        std::fs::write(
-            old.join("app_paths.json"),
-            r#"{"app_config_dir_override":"/custom/data"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            legacy_override_from_previous_app(&current),
-            Some(Value::String("/custom/data".into()))
-        );
-        std::fs::write(current.join("app_paths.json"), "{}").unwrap();
-        assert_eq!(legacy_override_from_previous_app(&current), None);
-        std::fs::remove_file(current.join("app_paths.json")).unwrap();
-        std::fs::write(old.join("app_paths.json"), "invalid JSON").unwrap();
-        assert_eq!(legacy_override_from_previous_app(&current), None);
-    }
 }

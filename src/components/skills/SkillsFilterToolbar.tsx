@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
+  Lock,
   SlidersHorizontal,
   X,
   Zap,
@@ -35,6 +36,7 @@ export interface SkillsFilterToolbarProps {
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   sourceFilters: string[];
+  sourceLocked?: boolean;
   onToggleSourceFilter: (value: string) => void;
   enableFilter: SkillEnableFilter;
   onEnableFilterChange: (value: SkillEnableFilter) => void;
@@ -115,6 +117,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
   searchQuery,
   onSearchQueryChange,
   sourceFilters,
+  sourceLocked = false,
   onToggleSourceFilter,
   enableFilter,
   onEnableFilterChange,
@@ -149,7 +152,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
   const [filterOpen, setFilterOpen] = useState(false);
 
   const activeFilterCount =
-    sourceFilters.length +
+    (sourceLocked ? 0 : sourceFilters.length) +
     (enableFilter !== "all" ? 1 : 0) +
     (callFilter !== "all" ? 1 : 0) +
     appFilters.length;
@@ -188,32 +191,41 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
     label: string;
     count: number;
     disabled?: boolean;
-  }> = [
-    {
-      value: "all",
-      label: t("skills.filter.all"),
-      count: sourceCounts.all,
-    },
-    ...(hasLocalSkills
-      ? [
-          {
-            value: "local",
-            label: t("skills.local"),
-            count: sourceCounts.local,
-          },
-        ]
-      : []),
-    ...(hasPluginSkills
-      ? [
-          {
-            value: "plugins",
-            label: t("skills.usage.pluginSkills"),
-            count: sourceCounts.plugins,
-            disabled: pluginsBlocked,
-          },
-        ]
-      : []),
-  ];
+  }> = sourceLocked
+    ? [
+        {
+          value: "local",
+          label: t("skills.local"),
+          count: sourceCounts.local,
+          disabled: true,
+        },
+      ]
+    : [
+        {
+          value: "all",
+          label: t("skills.filter.all"),
+          count: sourceCounts.all,
+        },
+        ...(hasLocalSkills
+          ? [
+              {
+                value: "local",
+                label: t("skills.local"),
+                count: sourceCounts.local,
+              },
+            ]
+          : []),
+        ...(hasPluginSkills
+          ? [
+              {
+                value: "plugins",
+                label: t("skills.usage.pluginSkills"),
+                count: sourceCounts.plugins,
+                disabled: pluginsBlocked,
+              },
+            ]
+          : []),
+      ];
 
   return (
     <div className="mb-4 flex flex-shrink-0 flex-col gap-2">
@@ -516,11 +528,13 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
             <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <span>{t("skills.filter.sourceSection")}</span>
-                <span className="text-[10px] font-normal opacity-75">
-                  {t("skills.filter.multiSelectHint")}
-                </span>
+                {!sourceLocked && (
+                  <span className="text-[10px] font-normal opacity-75">
+                    {t("skills.filter.multiSelectHint")}
+                  </span>
+                )}
               </span>
-              {repoSources.length > 0 && (
+              {!sourceLocked && repoSources.length > 0 && (
                 <span className="text-[10px] font-normal opacity-75">
                   {t("skills.filter.sourceHint")}
                 </span>
@@ -568,7 +582,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
                 })}
               </div>
 
-              {repoSources.length > 0 && (
+              {!sourceLocked && repoSources.length > 0 && (
                 <div className="mt-1.5 max-h-[144px] space-y-0.5 overflow-y-auto pr-0.5">
                   {repoSources.map((repo) => {
                     const selected = sourceFilters.includes(repo);
@@ -721,7 +735,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
         </div>
       </div>
 
-      {hasActiveFilterOrSearch && (
+      {(hasActiveFilterOrSearch || sourceLocked) && (
         <div
           data-testid="skills-active-filter-strip"
           className="flex min-h-[26px] items-center justify-between gap-2 px-0.5 text-xs"
@@ -796,16 +810,23 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
                 <span className="truncate font-medium">
                   {getSourceDisplayLabel(src)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onToggleSourceFilter(src)}
-                  aria-label={t("skills.filter.removeChip", {
-                    label: getSourceDisplayLabel(src),
-                  })}
-                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-blue-500/20 hover:text-foreground"
-                >
-                  <X className="h-2.5 w-2.5" aria-hidden="true" />
-                </button>
+                {sourceLocked ? (
+                  <Lock
+                    className="mx-0.5 h-3 w-3 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSourceFilter(src)}
+                    aria-label={t("skills.filter.removeChip", {
+                      label: getSourceDisplayLabel(src),
+                    })}
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-blue-500/20 hover:text-foreground"
+                  >
+                    <X className="h-2.5 w-2.5" aria-hidden="true" />
+                  </button>
+                )}
               </span>
             ))}
 
@@ -921,13 +942,15 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClearAll}
-            className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            {t("skills.filter.clearAll")}
-          </button>
+          {hasActiveFilterOrSearch && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              {t("skills.filter.clearAll")}
+            </button>
+          )}
         </div>
       )}
     </div>
