@@ -205,6 +205,38 @@ vi.mock("@/hooks/useSkills", () => ({
   }),
 }));
 
+vi.mock("@/lib/query/skillRoutes", () => ({
+  useSkillRouterStateQuery: () => ({
+    data: {
+      deliveryMode: "main",
+      bidirectionalSync: false,
+      foldApps: {},
+      hybridPinnedSkillIds: [],
+      supportedFoldApps: ["claude", "codex", "gemini", "antigravity", "dsh"],
+    },
+  }),
+  useToggleSkillRouterFoldAppMutation: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useToggleSkillRouterHybridPinMutation: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useBulkToggleSkillRouterFoldAppMutation: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useSkillRouterFoldPreviewQuery: () => ({
+    data: undefined,
+    isFetching: false,
+  }),
+  useSyncMainSkillsToFoldMutation: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+  }),
+}));
+
 type InstalledSkillOverrides = Omit<Partial<InstalledSkill>, "apps"> & {
   apps?: Partial<InstalledSkill["apps"]>;
 };

@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Lock,
+  Pin,
   SlidersHorizontal,
   X,
   Zap,
@@ -30,6 +31,7 @@ import { RepoAvatar } from "./RepoAvatar";
 
 export type SkillEnableFilter = "all" | "allEnabled" | "partial" | "idle";
 export type SkillCallFilter = "all" | "called" | "uncalled";
+export type SkillPinFilter = "all" | "pinned" | "unpinned";
 export type SkillAppLogic = "or" | "and";
 
 export interface SkillsFilterToolbarProps {
@@ -42,6 +44,13 @@ export interface SkillsFilterToolbarProps {
   onEnableFilterChange: (value: SkillEnableFilter) => void;
   callFilter: SkillCallFilter;
   onCallFilterChange: (value: SkillCallFilter) => void;
+  showPinFilter?: boolean;
+  pinFilter?: SkillPinFilter;
+  onPinFilterChange?: (value: SkillPinFilter) => void;
+  pinCounts?: {
+    pinned: number;
+    unpinned: number;
+  };
   appFilters: AppId[];
   onToggleAppFilter: (app: AppId) => void;
   onClearAppFilters: () => void;
@@ -78,6 +87,7 @@ export interface SkillsFilterToolbarProps {
   onSortOrderChange: (value: string) => void;
   usageMode: "count" | "tokens";
   onUsageModeChange: (mode: "count" | "tokens") => void;
+  trailingSlot?: React.ReactNode;
 }
 
 const getShortAppLabel = (app: AppId): string =>
@@ -123,6 +133,10 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
   onEnableFilterChange,
   callFilter,
   onCallFilterChange,
+  showPinFilter = false,
+  pinFilter = "all",
+  onPinFilterChange,
+  pinCounts,
   appFilters,
   onToggleAppFilter,
   onClearAppFilters,
@@ -147,14 +161,17 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
   onSortOrderChange,
   usageMode,
   onUsageModeChange,
+  trailingSlot,
 }) => {
   const { t } = useTranslation();
   const [filterOpen, setFilterOpen] = useState(false);
 
+  const activePinFilter: SkillPinFilter = showPinFilter ? pinFilter : "all";
   const activeFilterCount =
     (sourceLocked ? 0 : sourceFilters.length) +
     (enableFilter !== "all" ? 1 : 0) +
     (callFilter !== "all" ? 1 : 0) +
+    (activePinFilter !== "all" ? 1 : 0) +
     appFilters.length;
 
   const hasActiveFilterOrSearch =
@@ -162,7 +179,10 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
   const isPluginsSource =
     sourceFilters.length === 1 && sourceFilters[0] === "plugins";
   const pluginsBlocked =
-    enableFilter !== "all" || callFilter !== "all" || appFilters.length > 0;
+    enableFilter !== "all" ||
+    callFilter !== "all" ||
+    activePinFilter !== "all" ||
+    appFilters.length > 0;
   const isEnableRangeMutuallyExclusive =
     enableFilter === "idle" || enableFilter === "allEnabled";
 
@@ -183,6 +203,12 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
   const getCallDisplayLabel = (value: SkillCallFilter) => {
     if (value === "called") return calledChipLabel;
     if (value === "uncalled") return uncalledChipLabel;
+    return t("skills.filter.unlimited");
+  };
+
+  const getPinDisplayLabel = (value: SkillPinFilter) => {
+    if (value === "pinned") return t("skills.filter.pinned");
+    if (value === "unpinned") return t("skills.filter.unpinned");
     return t("skills.filter.unlimited");
   };
 
@@ -228,7 +254,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
       ];
 
   return (
-    <div className="mb-4 flex flex-shrink-0 flex-col gap-2">
+    <div className="mb-3 flex flex-shrink-0 flex-col gap-1.5">
       <div className="flex flex-nowrap items-center gap-2">
         <ManagementListSearch
           value={searchQuery}
@@ -236,8 +262,8 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
           placeholder={t("skills.installedSearchPlaceholder")}
           ariaLabel={t("skills.installedSearchAriaLabel")}
           clearLabel={t("common.clear")}
-          className="mb-0 min-w-[160px] flex-1"
-          inputClassName="h-9 rounded-lg text-[13px]"
+          className="mb-0 min-w-[110px] flex-1"
+          inputClassName="h-8 rounded-lg text-[12.5px]"
         />
 
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
@@ -247,7 +273,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
               aria-label={t("skills.filter.triggerAriaLabel")}
               aria-expanded={filterOpen}
               className={cn(
-                "inline-flex h-9 w-auto shrink-0 items-center justify-between gap-1.5 rounded-lg border border-border-default bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm transition-colors hover:bg-muted/50 focus-visible:!outline-none focus-visible:border-border-active",
+                "inline-flex h-8 w-auto shrink-0 items-center justify-between gap-1.5 rounded-lg border border-border-default bg-background px-2.5 text-[12px] font-medium text-foreground shadow-sm transition-colors hover:bg-muted/50 focus-visible:!outline-none focus-visible:border-border-active",
                 activeFilterCount > 0 &&
                   "border-blue-500/45 bg-blue-500/[0.08] text-blue-700 hover:bg-blue-500/[0.12] dark:border-blue-400/45 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/20",
               )}
@@ -524,6 +550,78 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
               })}
             </div>
 
+            {showPinFilter && onPinFilterChange && pinCounts && (
+              <>
+                <div className="my-2.5 h-px bg-border/75" />
+
+                {/* 置顶状态：不限 | 已置顶 | 未置顶 */}
+                <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <Pin className="h-3 w-3 opacity-75" aria-hidden="true" />
+                    <span>{t("skills.filter.pinSection")}</span>
+                  </span>
+                </div>
+                <div
+                  role="group"
+                  aria-label={t("skills.filter.pinSection")}
+                  className="grid grid-cols-3 gap-0.5 rounded-lg border border-border-default bg-muted/60 p-0.5"
+                >
+                  {(
+                    [
+                      {
+                        value: "all" as const,
+                        label: t("skills.filter.unlimited"),
+                        count: null,
+                      },
+                      {
+                        value: "pinned" as const,
+                        label: t("skills.filter.pinned"),
+                        count: pinCounts.pinned,
+                      },
+                      {
+                        value: "unpinned" as const,
+                        label: t("skills.filter.unpinned"),
+                        count: pinCounts.unpinned,
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const selected = activePinFilter === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={isPluginsSource && item.value !== "all"}
+                        onClick={() => onPinFilterChange(item.value)}
+                        className={cn(
+                          "inline-flex h-6 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-transparent px-1.5 text-[11px] font-medium transition-colors focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-40",
+                          selected
+                            ? "border-blue-500/40 bg-background font-semibold text-blue-700 shadow-sm dark:border-blue-400/40 dark:text-blue-300"
+                            : item.count === 0
+                              ? "text-muted-foreground/55 hover:text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>{item.label}</span>
+                        {item.count !== null && (
+                          <span
+                            className={cn(
+                              "text-[10px] tabular-nums",
+                              item.count === 0 && !selected
+                                ? "opacity-60"
+                                : "opacity-75",
+                            )}
+                          >
+                            {item.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
             <div className="my-2.5 h-px bg-border/75" />
             <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
@@ -641,7 +739,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
         <Select value={sortOrder} onValueChange={onSortOrderChange}>
           <SelectTrigger
             aria-label={t("skills.usage.sort")}
-            className="h-9 w-auto max-w-[180px] shrink-0 gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium focus-visible:!outline-none focus-visible:border-border-active"
+            className="h-8 w-auto max-w-[180px] shrink-0 gap-1.5 rounded-lg px-2.5 text-[12px] font-medium focus-visible:!outline-none focus-visible:border-border-active"
           >
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <ArrowUpDown
@@ -693,7 +791,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
         </Select>
 
         <div
-          className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border-default bg-muted/50 p-0.5"
+          className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-border-default bg-muted/50 p-0.5"
           role="group"
           aria-label={t("skills.usage.modeSwitch")}
         >
@@ -733,6 +831,7 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
             <span>{t("skills.usage.modeTokens", "Token")}</span>
           </button>
         </div>
+        {trailingSlot}
       </div>
 
       {(hasActiveFilterOrSearch || sourceLocked) && (
@@ -782,6 +881,31 @@ export const SkillsFilterToolbar: React.FC<SkillsFilterToolbarProps> = ({
                   onClick={() => onCallFilterChange("all")}
                   aria-label={t("skills.filter.removeChip", {
                     label: getCallDisplayLabel(callFilter),
+                  })}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-blue-500/20 hover:text-foreground"
+                >
+                  <X className="h-2.5 w-2.5" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+
+            {activePinFilter !== "all" && onPinFilterChange && (
+              <span
+                title={getPinDisplayLabel(activePinFilter)}
+                className="inline-flex h-6 max-w-[180px] items-center gap-1 rounded-full border border-blue-500/30 bg-blue-500/[0.08] pl-2 pr-1 text-[11.5px] font-medium text-foreground dark:border-blue-400/30 dark:bg-blue-500/15"
+              >
+                <Pin
+                  className="h-3 w-3 shrink-0 opacity-75"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {getPinDisplayLabel(activePinFilter)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onPinFilterChange("all")}
+                  aria-label={t("skills.filter.removeChip", {
+                    label: getPinDisplayLabel(activePinFilter),
                   })}
                   className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-blue-500/20 hover:text-foreground"
                 >

@@ -36,6 +36,28 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/list_skill_groups`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_current_skill_group`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/list_skill_routes`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/diagnose_skill_routes`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/preview_skill_router_output`, () =>
+    success({
+      app: "claude",
+      targetFile: "~/.claude/CLAUDE.md",
+      markdown: "",
+      sectionBytes: 0,
+      totalFileBytes: 0,
+      activeRouteCount: 0,
+      exceedsLimit: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/simulate_skill_route`, () =>
+    success({
+      candidates: [],
+      compiledContextPreview: "",
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/sync_skill_router`, () =>
+    success({ syncedApps: [], removedApps: [], errors: {} }),
+  ),
   http.post(`${TAURI_ENDPOINT}/update_skill_group_skills`, () =>
     success({ id: "g1", name: "Group", skills: [] }),
   ),
@@ -200,4 +222,61 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/save_file_dialog`, () =>
     success("/mock/export-settings.json"),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_skill_router_state`, () =>
+    success({
+      deliveryMode: "main",
+      bidirectionalSync: Boolean(getSettings().skillRouterBidirectionalSync),
+      foldApps: {},
+      hybridPinnedSkillIds: [],
+      supportedFoldApps: [
+        "claude",
+        "codex",
+        "gemini",
+        "antigravity",
+        "grokbuild",
+        "opencode",
+        "hermes",
+        "mcode",
+        "dsh",
+      ],
+    }),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/set_skill_router_bidirectional_sync`,
+    async ({ request }) => {
+      const { enabled } = await withJson<{ enabled: boolean }>(request);
+      setSettings({ skillRouterBidirectionalSync: enabled });
+      return success({
+        deliveryMode: "main",
+        bidirectionalSync: enabled,
+        foldApps: {},
+        supportedFoldApps: [
+          "claude",
+          "codex",
+          "gemini",
+          "antigravity",
+          "grokbuild",
+          "opencode",
+          "hermes",
+          "mcode",
+          "dsh",
+        ],
+      });
+    },
+  ),
+  http.post(`${TAURI_ENDPOINT}/preview_skill_router_fold`, async ({ request }) => {
+    const { app } = await withJson<{ app: string }>(request);
+    return success({
+      app,
+      deliveryMode: "router",
+      appSkillsDir: `~/.${app}/skills`,
+      routerDir: `~/.${app}/skills/mskills-router`,
+      skillMdPath: `~/.${app}/skills/mskills-router/SKILL.md`,
+      skillMdContent: "",
+      foldedDirectories: [],
+      foldedCount: 0,
+      estimatedFlatTokens: 0,
+      estimatedFoldTokens: 0,
+    });
+  }),
 ];

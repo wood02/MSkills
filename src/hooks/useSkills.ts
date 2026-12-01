@@ -314,11 +314,21 @@ export function useToggleSkillApp() {
       app: AppId;
       enabled: boolean;
     }) => skillsApi.toggleApp(id, app, enabled),
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      const routerState = queryClient.getQueryData<{
+        bidirectionalSync?: boolean;
+      }>(["skillRoutes", "routerState"]);
+      const invalidations = [
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skillGroups"] }),
-      ]),
+      ];
+      if (routerState?.bidirectionalSync) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: ["skillRoutes"] }),
+        );
+      }
+      return Promise.all(invalidations);
+    },
   });
 }
 
@@ -339,11 +349,21 @@ export function useBulkToggleSkillApp() {
       runSequentialBulkAction(ids, (id) =>
         skillsApi.toggleApp(id, app, enabled),
       ),
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      const routerState = queryClient.getQueryData<{
+        bidirectionalSync?: boolean;
+      }>(["skillRoutes", "routerState"]);
+      const invalidations = [
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skillGroups"] }),
-      ]),
+      ];
+      if (routerState?.bidirectionalSync) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: ["skillRoutes"] }),
+        );
+      }
+      return Promise.all(invalidations);
+    },
   });
 }
 

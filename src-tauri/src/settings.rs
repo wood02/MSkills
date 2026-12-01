@@ -460,6 +460,9 @@ pub struct AppSettings {
     /// Skills 自动检查更新频率："off" | "startup" | "6h"（默认）| "24h"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_update_check_interval: Option<String>,
+    /// 主列表与技能路由勾选是否双向同步（默认关闭）
+    #[serde(default)]
+    pub skill_router_bidirectional_sync: bool,
 
     // ===== MCP 设置 =====
     /// 进入 MCP 页面时是否自动静默探测超过 TTL 的远程 HTTP/SSE 服务（默认开启）
@@ -546,6 +549,7 @@ impl Default for AppSettings {
             skill_storage_location: SkillStorageLocation::default(),
             skill_usage_week_mode: SkillUsageWeekMode::default(),
             skill_update_check_interval: None,
+            skill_router_bidirectional_sync: false,
             mcp_auto_probe_remote: true,
             mcp_probe_timeout_secs: None,
             webdav_sync: None,
@@ -969,6 +973,24 @@ pub fn get_skill_sync_method() -> SyncMethod {
             e.into_inner()
         })
         .skill_sync_method
+}
+
+/// 获取主列表与技能路由勾选双向同步开关
+pub fn get_skill_router_bidirectional_sync() -> bool {
+    settings_store()
+        .read()
+        .unwrap_or_else(|e| {
+            log::warn!("设置锁已毒化，使用恢复值: {e}");
+            e.into_inner()
+        })
+        .skill_router_bidirectional_sync
+}
+
+/// 设置主列表与技能路由勾选双向同步开关
+pub fn set_skill_router_bidirectional_sync(enabled: bool) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        settings.skill_router_bidirectional_sync = enabled;
+    })
 }
 
 // ===== Skill 存储位置管理函数 =====

@@ -65,6 +65,13 @@ import {
 import UnifiedSkillsPanel, {
   type SkillsCheckUpdatesState,
 } from "@/components/skills/UnifiedSkillsPanel";
+import { SkillModeSwitchDialog } from "@/components/skills/SkillModeSwitchDialog";
+import { SkillDeliveryModeSwitcher } from "@/components/skills/SkillDeliveryModeSwitcher";
+import type { SkillDeliveryMode } from "@/lib/api/skillRoutes";
+import {
+  useSkillRouterStateQuery,
+  useSwitchSkillDeliveryModeMutation,
+} from "@/lib/query/skillRoutes";
 import {
   DeepLinkImportDialog,
   dispatchOpenDeeplinkImport,
@@ -237,6 +244,15 @@ function AppContent() {
   const [promptSubView, setPromptSubView] = useState<"default" | "rtk">(
     "default",
   );
+  const { data: routerState } = useSkillRouterStateQuery();
+  const switchDeliveryModeMutation = useSwitchSkillDeliveryModeMutation();
+  const [modeSwitchTarget, setModeSwitchTarget] =
+    useState<SkillDeliveryMode | null>(null);
+  const deliveryMode: SkillDeliveryMode = routerState?.deliveryMode ?? "main";
+  const skillsSubView: "default" | "routing" =
+    deliveryMode === "router" || deliveryMode === "hybrid"
+      ? "routing"
+      : "default";
   const [settingsDefaultTab, setSettingsDefaultTab] = useState("general");
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const [mcpManagementBusy, setMcpManagementBusy] = useState(false);
@@ -1061,6 +1077,36 @@ function AppContent() {
                 />
               )}
             </div>
+            {/* Skills 中间工具槽：三态可回收三角切换器（平铺 / 路由 / 混合） */}
+            {currentView === "skills" && !shareBasket.isLocalShare && (
+              <div
+                className="flex shrink-0 items-center gap-1.5 px-1 mr-1"
+                style={{ WebkitAppRegion: "no-drag" } as any}
+              >
+                <SkillDeliveryModeSwitcher
+                  currentMode={deliveryMode}
+                  disabled={
+                    skillsManagementBusy || switchDeliveryModeMutation.isPending
+                  }
+                  onSelectMode={(mode) => {
+                    const needsInitialSetupDialog =
+                      (mode === "router" || mode === "hybrid") &&
+                      !routerState?.bidirectionalSync &&
+                      !Object.values(routerState?.foldApps ?? {}).some((apps) =>
+                        Object.values(apps ?? {}).some(Boolean),
+                      );
+                    if (needsInitialSetupDialog) {
+                      setModeSwitchTarget(mode);
+                      return;
+                    }
+                    void switchDeliveryModeMutation.mutateAsync({
+                      mode,
+                      syncFromMain: false,
+                    });
+                  }}
+                />
+              </div>
+            )}
             {/* 提示词中间工具槽：RTK（未来可在此并排扩展其它工具） */}
             {currentView === "prompts" && (
               <div
@@ -1133,6 +1179,13 @@ function AppContent() {
                         onClick={() => {
                           if (view === "prompts" && currentView === "prompts") {
                             setPromptSubView("default");
+                          } else if (
+                            view === "skills" &&
+                            currentView === "skills"
+                          ) {
+                            if (skillsSubView === "routing") {
+                              setModeSwitchTarget("main");
+                            }
                           } else {
                             setCurrentView(view);
                             if (view === "prompts") {
@@ -1383,6 +1436,28 @@ function AppContent() {
           setClearShareConfirmOpen(false);
         }}
         onCancel={() => setClearShareConfirmOpen(false)}
+      />
+      <SkillModeSwitchDialog
+        open={modeSwitchTarget !== null}
+        targetMode={modeSwitchTarget}
+        routerState={routerState}
+        visibleApps={
+          settingsData?.skillsFollowVisibleApps ? visibleApps : undefined
+        }
+        isSubmitting={switchDeliveryModeMutation.isPending}
+        onCancel={() => setModeSwitchTarget(null)}
+        onConfirm={async (syncFromMain) => {
+          if (!modeSwitchTarget) return;
+          try {
+            await switchDeliveryModeMutation.mutateAsync({
+              mode: modeSwitchTarget,
+              syncFromMain,
+            });
+            setModeSwitchTarget(null);
+          } catch {
+            // 错误已由 mutation onError 提示
+          }
+        }}
       />
       <DeepLinkImportDialog />
       <FirstRunNoticeDialog />

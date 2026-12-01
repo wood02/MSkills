@@ -10,6 +10,7 @@ pub mod s3_auto_sync;
 pub mod s3_sync;
 pub mod skill;
 pub mod skill_group;
+pub mod skill_router;
 pub mod skill_usage;
 pub mod sync_protocol;
 pub mod webdav;

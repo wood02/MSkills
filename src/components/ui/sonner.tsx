@@ -17,11 +17,11 @@ export function Toaster() {
         duration: 2000,
         classNames: {
           toast:
-            "group rounded-md border bg-background text-foreground shadow-lg",
+            "group rounded-xl border bg-background text-foreground shadow-lg pr-8",
           title: "text-sm font-semibold",
-          description: "text-sm text-muted-foreground",
+          description: "text-xs text-muted-foreground leading-relaxed",
           closeButton:
-            "absolute right-2 top-2 rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+            "!left-auto !right-2 !top-2 !transform-none !border-0 !bg-transparent !shadow-none rounded-full p-1 text-muted-foreground transition-colors hover:!bg-foreground/10 hover:text-foreground",
           actionButton:
             "rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90",
         },

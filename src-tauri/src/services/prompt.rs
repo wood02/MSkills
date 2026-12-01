@@ -12,7 +12,7 @@ use crate::prompt_files::{
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::store::AppState;
 
-static PROMPT_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static PROMPT_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 安全地获取当前 Unix 时间戳
 fn get_unix_timestamp() -> Result<i64, AppError> {

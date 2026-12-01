@@ -65,7 +65,15 @@ pub(crate) fn should_trigger_auto_sync_for_table(table: &str) -> bool {
     let normalized = table.trim().to_ascii_lowercase();
     matches!(
         normalized.as_str(),
-        "mcp_servers" | "prompts" | "skills" | "skill_repos" | "skill_groups" | "settings"
+        "mcp_servers"
+            | "prompts"
+            | "skills"
+            | "skill_repos"
+            | "skill_groups"
+            | "skill_routes"
+            | "skill_router_fold_apps"
+            | "skill_router_hybrid_pins"
+            | "settings"
     )
 }
 
@@ -534,6 +542,9 @@ mod tests {
             "skills",
             "skill_repos",
             "skill_groups",
+            "skill_routes",
+            "skill_router_fold_apps",
+            "skill_router_hybrid_pins",
             "settings",
         ] {
             assert!(

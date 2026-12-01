@@ -15,6 +15,7 @@ mod session_manager;
 mod settings;
 pub mod skill;
 mod skill_group;
+mod skill_router;
 mod sync_support;
 mod webdav_sync;
 
@@ -33,4 +34,5 @@ pub use session_manager::*;
 pub use settings::*;
 pub use skill::*;
 pub use skill_group::*;
+pub use skill_router::*;
 pub use webdav_sync::*;

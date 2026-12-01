@@ -140,6 +140,9 @@ const DEPRECATED_INDEX_PREFIXES: &[&str] = &[
 const DB_ONLY_RESTORE_PRESERVE_TABLES: &[&str] = &[
     "skills",
     "skill_groups",
+    "skill_routes",
+    "skill_router_fold_apps",
+    "skill_router_hybrid_pins",
     "projects",
     "project_skill_deployments",
     "project_rule_snapshots",
@@ -576,17 +579,17 @@ impl Database {
             return Ok(());
         }
 
-        // Preserve current_skill_group_id_* unconditionally
+        // Preserve current_skill_group_id_* and skill_delivery_mode unconditionally
         target_conn
             .execute(
-                "DELETE FROM settings WHERE key LIKE 'current_skill_group_id_%'",
+                "DELETE FROM settings WHERE key LIKE 'current_skill_group_id_%' OR key = 'skill_delivery_mode'",
                 [],
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
         {
             let mut stmt = source_conn
                 .prepare(
-                    "SELECT key, value FROM settings WHERE key LIKE 'current_skill_group_id_%'",
+                    "SELECT key, value FROM settings WHERE key LIKE 'current_skill_group_id_%' OR key = 'skill_delivery_mode'",
                 )
                 .map_err(|e| AppError::Database(e.to_string()))?;
             let mut rows = stmt

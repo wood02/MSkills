@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, Sparkles, Search, Download } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Sparkles,
+  Search,
+  Download,
+  PanelRightOpen,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Portal as TooltipPortal } from "@radix-ui/react-tooltip";
 import {
@@ -50,6 +56,7 @@ import {
   type SkillAppLogic,
   type SkillCallFilter,
   type SkillEnableFilter,
+  type SkillPinFilter,
 } from "./SkillsFilterToolbar";
 import type {
   SkillUsageRange,
@@ -69,6 +76,28 @@ import {
   useShareBasket,
 } from "@/contexts/ShareBasketContext";
 import { isShareableSkill } from "@/utils/shareLink";
+import {
+  useBulkToggleSkillRouterFoldAppMutation,
+  useSkillRouterStateQuery,
+  useToggleSkillRouterFoldAppMutation,
+  useToggleSkillRouterHybridPinMutation,
+} from "@/lib/query/skillRoutes";
+import type { SkillApps } from "@/lib/api/skills";
+import { SkillRouterTreeSidebar } from "./SkillRouterTreeSidebar";
+
+const EMPTY_SKILL_APPS: SkillApps = {
+  claude: false,
+  codex: false,
+  gemini: false,
+  antigravity: false,
+  grokbuild: false,
+  opencode: false,
+  openclaw: false,
+  hermes: false,
+  pi: false,
+  mcode: false,
+  dsh: false,
+};
 
 const IMPORT_SKILLS_APP_IDS = SKILLS_APP_IDS.filter((app) => app !== "pi");
 
@@ -124,6 +153,16 @@ const matchesSkillCall = (
   const rows = usageRecords.get(getSkillShortDir(skill)) ?? [];
   const totalCalls = rows.reduce((sum, row) => sum + row.count, 0);
   return callFilter === "called" ? totalCalls > 0 : totalCalls === 0;
+};
+
+const matchesSkillPin = (
+  skill: InstalledSkill,
+  pinFilter: SkillPinFilter,
+  pinnedSkillIdSet: Set<string>,
+): boolean => {
+  if (pinFilter === "all") return true;
+  const isPinned = pinnedSkillIdSet.has(skill.id);
+  return pinFilter === "pinned" ? isPinned : !isPinned;
 };
 
 interface UnifiedSkillsPanelProps {
@@ -215,6 +254,11 @@ const UnifiedSkillsPanel = React.forwardRef<
     "skills.callFilter",
     "all",
   );
+  // "all" | "pinned" | "unpinned" (routing / hybrid mode only)
+  const [pinFilter, setPinFilter] = useViewState<SkillPinFilter>(
+    "skills.pinFilter",
+    "all",
+  );
   const [appFilters, setAppFilters] = useViewState<AppId[]>(
     "skills.appFilters",
     [],
@@ -265,7 +309,28 @@ const UnifiedSkillsPanel = React.forwardRef<
   const writeLockRef = React.useRef(false);
   const checkUpdatesLockRef = React.useRef(false);
 
-  const { data: skills, isLoading } = useInstalledSkills();
+  const { data: rawSkills, isLoading } = useInstalledSkills();
+  const { data: routerState } = useSkillRouterStateQuery();
+  const deliveryMode = routerState?.deliveryMode ?? "main";
+  const routingMode =
+    !isLocalShare && (deliveryMode === "router" || deliveryMode === "hybrid");
+  const hybridMode = !isLocalShare && deliveryMode === "hybrid";
+  const pinnedSkillIdSet = useMemo(
+    () => new Set(routerState?.hybridPinnedSkillIds ?? []),
+    [routerState?.hybridPinnedSkillIds],
+  );
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
+  const toggleFoldMutation = useToggleSkillRouterFoldAppMutation();
+  const toggleHybridPinMutation = useToggleSkillRouterHybridPinMutation();
+  const bulkToggleFoldMutation = useBulkToggleSkillRouterFoldAppMutation();
+  const skills = useMemo(() => {
+    if (!rawSkills || !routingMode) return rawSkills;
+    const foldApps = routerState?.foldApps ?? {};
+    return rawSkills.map((skill) => ({
+      ...skill,
+      apps: foldApps[skill.id] ?? EMPTY_SKILL_APPS,
+    }));
+  }, [rawSkills, routingMode, routerState?.foldApps]);
   const {
     data: skillBackups = [],
     refetch: refetchSkillBackups,
@@ -294,7 +359,7 @@ const UnifiedSkillsPanel = React.forwardRef<
     current: number;
     total: number;
   } | null>(null);
-  const visibleSkillAppIds = visibleApps
+  const baseVisibleSkillAppIds = visibleApps
     ? SKILLS_APP_IDS.filter((app) =>
         app === "claude"
           ? visibleApps.claude || visibleApps["claude-desktop"]
@@ -303,6 +368,13 @@ const UnifiedSkillsPanel = React.forwardRef<
     : currentApp === "pi"
       ? SKILLS_APP_IDS
       : IMPORT_SKILLS_APP_IDS;
+  const visibleSkillAppIds = useMemo(() => {
+    if (!routingMode) return baseVisibleSkillAppIds;
+    const supportedSet = new Set<AppId>(
+      routerState?.supportedFoldApps ?? IMPORT_SKILLS_APP_IDS,
+    );
+    return baseVisibleSkillAppIds.filter((app) => supportedSet.has(app));
+  }, [baseVisibleSkillAppIds, routingMode, routerState?.supportedFoldApps]);
 
   const skillsWritePending =
     useIsMutating({ mutationKey: ["skills", "write"] }) > 0;
@@ -311,6 +383,8 @@ const UnifiedSkillsPanel = React.forwardRef<
     deleteBackupMutation.isPending ||
     toggleAppMutation.isPending ||
     bulkToggleAppMutation.isPending ||
+    toggleFoldMutation.isPending ||
+    bulkToggleFoldMutation.isPending ||
     uninstallMutation.isPending ||
     restoreBackupMutation.isPending ||
     importMutation.isPending ||
@@ -468,6 +542,11 @@ const UnifiedSkillsPanel = React.forwardRef<
   const activeCallFilter: SkillCallFilter =
     callFilter === "called" || callFilter === "uncalled" ? callFilter : "all";
 
+  const activePinFilter: SkillPinFilter =
+    hybridMode && (pinFilter === "pinned" || pinFilter === "unpinned")
+      ? pinFilter
+      : "all";
+
   const activeAppFilters: AppId[] = useMemo(
     () =>
       activeEnableFilter === "idle" || activeEnableFilter === "allEnabled"
@@ -518,6 +597,13 @@ const UnifiedSkillsPanel = React.forwardRef<
     }
   };
 
+  const handlePinFilterChange = (nextPin: SkillPinFilter) => {
+    setPinFilter(nextPin);
+    if (nextPin !== "all") {
+      stripPluginsSource();
+    }
+  };
+
   const handleToggleAppFilter = (app: AppId) => {
     const exists = activeAppFilters.includes(app);
     const next = exists
@@ -539,6 +625,7 @@ const UnifiedSkillsPanel = React.forwardRef<
     if (!isLocalShare) setSourceFilters([]);
     setEnableFilter("all");
     setCallFilter("all");
+    setPinFilter("all");
     setAppFilters([]);
   };
 
@@ -547,6 +634,7 @@ const UnifiedSkillsPanel = React.forwardRef<
     if (!isLocalShare) setSourceFilters([]);
     setEnableFilter("all");
     setCallFilter("all");
+    setPinFilter("all");
     setAppFilters([]);
   };
 
@@ -585,6 +673,11 @@ const UnifiedSkillsPanel = React.forwardRef<
           matchesSkillCall(skill, activeCallFilter, usageRecords),
         );
       }
+      if (activePinFilter !== "all") {
+        baseSkills = baseSkills.filter((skill) =>
+          matchesSkillPin(skill, activePinFilter, pinnedSkillIdSet),
+        );
+      }
       if (activeAppFilters.length > 0) {
         baseSkills = baseSkills.filter((skill) =>
           activeAppLogic === "and"
@@ -605,10 +698,12 @@ const UnifiedSkillsPanel = React.forwardRef<
     activeCallFilter,
     activeEnableFilter,
     activeOnlyUpdatable,
+    activePinFilter,
     activeRegularSources,
     activeSourceFilters.length,
     isOnlyPluginsSource,
     normalizedSearchQuery,
+    pinnedSkillIdSet,
     sourceSkills,
     updatesMap,
     usageRecords,
@@ -770,17 +865,27 @@ const UnifiedSkillsPanel = React.forwardRef<
 
   const pendingApp = bulkToggleAppMutation.isPending
     ? bulkToggleAppMutation.variables?.app
-    : toggleAppMutation.isPending
-      ? toggleAppMutation.variables?.app
-      : null;
+    : bulkToggleFoldMutation.isPending
+      ? bulkToggleFoldMutation.variables?.app
+      : toggleAppMutation.isPending
+        ? toggleAppMutation.variables?.app
+        : toggleFoldMutation.isPending
+          ? toggleFoldMutation.variables?.app
+          : null;
 
   const handleToggleApp = async (id: string, app: AppId, enabled: boolean) => {
     if (!beginWrite()) return;
 
     try {
-      await toggleAppMutation.mutateAsync({ id, app, enabled });
+      if (routingMode) {
+        await toggleFoldMutation.mutateAsync({ skillId: id, app, enabled });
+      } else {
+        await toggleAppMutation.mutateAsync({ id, app, enabled });
+      }
     } catch (error) {
-      toast.error(t("common.error"), { description: String(error) });
+      if (!routingMode) {
+        toast.error(t("common.error"), { description: String(error) });
+      }
     } finally {
       endWrite();
     }
@@ -816,11 +921,9 @@ const UnifiedSkillsPanel = React.forwardRef<
       onConfirm: async () => {
         if (!beginWrite(true)) return;
         try {
-          const result = await bulkToggleAppMutation.mutateAsync({
-            ids,
-            app,
-            enabled,
-          });
+          const result = routingMode
+            ? await bulkToggleFoldMutation.mutateAsync({ ids, app, enabled })
+            : await bulkToggleAppMutation.mutateAsync({ ids, app, enabled });
           if (result.failed.length > 0) {
             toast.error(
               t("common.bulkToggleFailed", { count: result.failed.length }),
@@ -1100,6 +1203,9 @@ const UnifiedSkillsPanel = React.forwardRef<
         if (callFilter !== "all") {
           setCallFilter("all");
         }
+        if (pinFilter !== "all") {
+          setPinFilter("all");
+        }
         if (appFilters.length > 0) {
           setAppFilters([]);
         }
@@ -1272,141 +1378,171 @@ const UnifiedSkillsPanel = React.forwardRef<
       />
     ) : null;
 
-  const { sourceCounts, enableCounts, callCounts, appCounts } = useMemo(() => {
-    const queryMatchedSkills = (sourceSkills ?? []).filter((skill) =>
-      matchesSkillQuery(skill, normalizedSearchQuery),
-    );
-    const queryMatchedPlugins = [...allPluginSkillNames].filter((name) =>
-      [name, pluginDescriptions[name]].some((value) =>
-        value?.toLocaleLowerCase().includes(normalizedSearchQuery),
-      ),
-    ).length;
-
-    const matchesSelectedApps = (skill: InstalledSkill) =>
-      activeAppFilters.length === 0 ||
-      (activeAppLogic === "and"
-        ? activeAppFilters.every((app) => Boolean(skill.apps[app]))
-        : activeAppFilters.some((app) => Boolean(skill.apps[app])));
-
-    const sourceBase = queryMatchedSkills.filter(
-      (skill) =>
-        matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
-        matchesSkillCall(skill, activeCallFilter, usageRecords) &&
-        matchesSelectedApps(skill),
-    );
-    const pluginsAllowed =
-      activeEnableFilter === "all" &&
-      activeCallFilter === "all" &&
-      activeAppFilters.length === 0;
-    const pluginsCount = pluginsAllowed ? queryMatchedPlugins : 0;
-
-    let localCount = 0;
-    const repos: Record<string, number> = {};
-    for (const repo of repoSources) {
-      repos[repo] = 0;
-    }
-    for (const skill of sourceBase) {
-      const src = getSkillSource(skill);
-      if (src === "local") {
-        localCount++;
-      } else if (src in repos) {
-        repos[src]++;
-      }
-    }
-
-    const sourceMatchedBase = isOnlyPluginsSource
-      ? []
-      : activeSourceFilters.length === 0
-        ? queryMatchedSkills
-        : queryMatchedSkills.filter((skill) =>
-            activeRegularSources.includes(getSkillSource(skill)),
-          );
-
-    const enableCallBase = sourceMatchedBase.filter((skill) =>
-      matchesSkillCall(skill, activeCallFilter, usageRecords),
-    );
-    // Choosing "allEnabled" or "idle" clears appFilters, so preview their counts without appFilters
-    const allEnabledCount = enableCallBase.filter((skill) =>
-      matchesSkillEnable(skill, "allEnabled", visibleSkillAppIds),
-    ).length;
-    const partialCount = enableCallBase.filter(
-      (skill) =>
-        matchesSelectedApps(skill) &&
-        matchesSkillEnable(skill, "partial", visibleSkillAppIds),
-    ).length;
-    const idleCount = enableCallBase.filter((skill) =>
-      matchesSkillEnable(skill, "idle", visibleSkillAppIds),
-    ).length;
-
-    const callBase = sourceMatchedBase.filter(
-      (skill) =>
-        matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
-        matchesSelectedApps(skill),
-    );
-    const calledCount = callBase.filter((skill) =>
-      matchesSkillCall(skill, "called", usageRecords),
-    ).length;
-    const uncalledCount = callBase.filter((skill) =>
-      matchesSkillCall(skill, "uncalled", usageRecords),
-    ).length;
-
-    // Clicking an app while in "allEnabled" or "idle" resets enableFilter to "all"
-    const appEnableConstraint: SkillEnableFilter =
-      activeEnableFilter === "idle" || activeEnableFilter === "allEnabled"
-        ? "all"
-        : activeEnableFilter;
-    const nextAppCounts: Partial<Record<AppId, number>> = {};
-    for (const app of visibleSkillAppIds) {
-      const targetAppsForPreview =
-        activeAppLogic === "and" && activeAppFilters.length > 0
-          ? activeAppFilters.includes(app)
-            ? activeAppFilters
-            : [...activeAppFilters, app]
-          : [app];
-      nextAppCounts[app] = sourceMatchedBase.filter(
-        (skill) =>
-          matchesSkillEnable(skill, appEnableConstraint, visibleSkillAppIds) &&
-          matchesSkillCall(skill, activeCallFilter, usageRecords) &&
-          targetAppsForPreview.every((targetApp) =>
-            Boolean(skill.apps[targetApp]),
-          ),
+  const { sourceCounts, enableCounts, callCounts, pinCounts, appCounts } =
+    useMemo(() => {
+      const queryMatchedSkills = (sourceSkills ?? []).filter((skill) =>
+        matchesSkillQuery(skill, normalizedSearchQuery),
+      );
+      const queryMatchedPlugins = [...allPluginSkillNames].filter((name) =>
+        [name, pluginDescriptions[name]].some((value) =>
+          value?.toLocaleLowerCase().includes(normalizedSearchQuery),
+        ),
       ).length;
-    }
 
-    return {
-      sourceCounts: {
-        all: sourceBase.length + pluginsCount,
-        local: localCount,
-        plugins: pluginsCount,
-        repos,
-      },
-      enableCounts: {
-        allEnabled: allEnabledCount,
-        partial: partialCount,
-        idle: idleCount,
-      },
-      callCounts: {
-        called: calledCount,
-        uncalled: uncalledCount,
-      },
-      appCounts: nextAppCounts,
-    };
-  }, [
-    activeAppFilters,
-    activeAppLogic,
-    activeCallFilter,
-    activeEnableFilter,
-    activeRegularSources,
-    activeSourceFilters.length,
-    allPluginSkillNames,
-    isOnlyPluginsSource,
-    normalizedSearchQuery,
-    pluginDescriptions,
-    repoSources,
-    sourceSkills,
-    usageRecords,
-    visibleSkillAppIds,
-  ]);
+      const matchesSelectedApps = (skill: InstalledSkill) =>
+        activeAppFilters.length === 0 ||
+        (activeAppLogic === "and"
+          ? activeAppFilters.every((app) => Boolean(skill.apps[app]))
+          : activeAppFilters.some((app) => Boolean(skill.apps[app])));
+
+      const sourceBase = queryMatchedSkills.filter(
+        (skill) =>
+          matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
+          matchesSkillCall(skill, activeCallFilter, usageRecords) &&
+          matchesSkillPin(skill, activePinFilter, pinnedSkillIdSet) &&
+          matchesSelectedApps(skill),
+      );
+      const pluginsAllowed =
+        activeEnableFilter === "all" &&
+        activeCallFilter === "all" &&
+        activePinFilter === "all" &&
+        activeAppFilters.length === 0;
+      const pluginsCount = pluginsAllowed ? queryMatchedPlugins : 0;
+
+      let localCount = 0;
+      const repos: Record<string, number> = {};
+      for (const repo of repoSources) {
+        repos[repo] = 0;
+      }
+      for (const skill of sourceBase) {
+        const src = getSkillSource(skill);
+        if (src === "local") {
+          localCount++;
+        } else if (src in repos) {
+          repos[src]++;
+        }
+      }
+
+      const sourceMatchedBase = isOnlyPluginsSource
+        ? []
+        : activeSourceFilters.length === 0
+          ? queryMatchedSkills
+          : queryMatchedSkills.filter((skill) =>
+              activeRegularSources.includes(getSkillSource(skill)),
+            );
+
+      const enableCallBase = sourceMatchedBase.filter(
+        (skill) =>
+          matchesSkillCall(skill, activeCallFilter, usageRecords) &&
+          matchesSkillPin(skill, activePinFilter, pinnedSkillIdSet),
+      );
+      // Choosing "allEnabled" or "idle" clears appFilters, so preview their counts without appFilters
+      const allEnabledCount = enableCallBase.filter((skill) =>
+        matchesSkillEnable(skill, "allEnabled", visibleSkillAppIds),
+      ).length;
+      const partialCount = enableCallBase.filter(
+        (skill) =>
+          matchesSelectedApps(skill) &&
+          matchesSkillEnable(skill, "partial", visibleSkillAppIds),
+      ).length;
+      const idleCount = enableCallBase.filter((skill) =>
+        matchesSkillEnable(skill, "idle", visibleSkillAppIds),
+      ).length;
+
+      const callBase = sourceMatchedBase.filter(
+        (skill) =>
+          matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
+          matchesSkillPin(skill, activePinFilter, pinnedSkillIdSet) &&
+          matchesSelectedApps(skill),
+      );
+      const calledCount = callBase.filter((skill) =>
+        matchesSkillCall(skill, "called", usageRecords),
+      ).length;
+      const uncalledCount = callBase.filter((skill) =>
+        matchesSkillCall(skill, "uncalled", usageRecords),
+      ).length;
+
+      const pinBase = sourceMatchedBase.filter(
+        (skill) =>
+          matchesSkillEnable(skill, activeEnableFilter, visibleSkillAppIds) &&
+          matchesSkillCall(skill, activeCallFilter, usageRecords) &&
+          matchesSelectedApps(skill),
+      );
+      const pinnedCount = pinBase.filter((skill) =>
+        matchesSkillPin(skill, "pinned", pinnedSkillIdSet),
+      ).length;
+      const unpinnedCount = pinBase.filter((skill) =>
+        matchesSkillPin(skill, "unpinned", pinnedSkillIdSet),
+      ).length;
+
+      // Clicking an app while in "allEnabled" or "idle" resets enableFilter to "all"
+      const appEnableConstraint: SkillEnableFilter =
+        activeEnableFilter === "idle" || activeEnableFilter === "allEnabled"
+          ? "all"
+          : activeEnableFilter;
+      const nextAppCounts: Partial<Record<AppId, number>> = {};
+      for (const app of visibleSkillAppIds) {
+        const targetAppsForPreview =
+          activeAppLogic === "and" && activeAppFilters.length > 0
+            ? activeAppFilters.includes(app)
+              ? activeAppFilters
+              : [...activeAppFilters, app]
+            : [app];
+        nextAppCounts[app] = sourceMatchedBase.filter(
+          (skill) =>
+            matchesSkillEnable(
+              skill,
+              appEnableConstraint,
+              visibleSkillAppIds,
+            ) &&
+            matchesSkillCall(skill, activeCallFilter, usageRecords) &&
+            matchesSkillPin(skill, activePinFilter, pinnedSkillIdSet) &&
+            targetAppsForPreview.every((targetApp) =>
+              Boolean(skill.apps[targetApp]),
+            ),
+        ).length;
+      }
+
+      return {
+        sourceCounts: {
+          all: sourceBase.length + pluginsCount,
+          local: localCount,
+          plugins: pluginsCount,
+          repos,
+        },
+        enableCounts: {
+          allEnabled: allEnabledCount,
+          partial: partialCount,
+          idle: idleCount,
+        },
+        callCounts: {
+          called: calledCount,
+          uncalled: uncalledCount,
+        },
+        pinCounts: {
+          pinned: pinnedCount,
+          unpinned: unpinnedCount,
+        },
+        appCounts: nextAppCounts,
+      };
+    }, [
+      activeAppFilters,
+      activeAppLogic,
+      activeCallFilter,
+      activeEnableFilter,
+      activePinFilter,
+      activeRegularSources,
+      activeSourceFilters.length,
+      allPluginSkillNames,
+      isOnlyPluginsSource,
+      normalizedSearchQuery,
+      pinnedSkillIdSet,
+      pluginDescriptions,
+      repoSources,
+      sourceSkills,
+      usageRecords,
+      visibleSkillAppIds,
+    ]);
 
   return (
     <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden">
@@ -1555,239 +1691,284 @@ const UnifiedSkillsPanel = React.forwardRef<
         disabled={interactionBlocked || isLocalShare}
       />
 
-      <SkillsFilterToolbar
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        sourceFilters={activeSourceFilters}
-        sourceLocked={isLocalShare}
-        onToggleSourceFilter={handleToggleSourceFilter}
-        enableFilter={activeEnableFilter}
-        onEnableFilterChange={handleEnableFilterChange}
-        callFilter={activeCallFilter}
-        onCallFilterChange={handleCallFilterChange}
-        appFilters={activeAppFilters}
-        onToggleAppFilter={handleToggleAppFilter}
-        onClearAppFilters={() => setAppFilters([])}
-        appLogic={activeAppLogic}
-        onAppLogicChange={setAppLogic}
-        onClearFiltersOnly={handleClearFiltersOnly}
-        onClearAll={handleClearAllFilters}
-        hasLocalSkills={hasLocalSkills}
-        hasPluginSkills={allPluginSkillNames.size > 0}
-        repoSources={repoSources}
-        visibleSkillAppIds={visibleSkillAppIds}
-        sourceCounts={sourceCounts}
-        enableCounts={enableCounts}
-        callCounts={callCounts}
-        callSectionLabel={t(
-          usageRange === "day"
-            ? "skills.filter.callSectionToday"
-            : weekMode === "calendar_week"
-              ? "skills.filter.callSectionCalendarWeek"
-              : "skills.filter.callSectionRolling7d",
-        )}
-        calledChipLabel={t(
-          usageRange === "day"
-            ? "skills.filter.usedToday"
-            : weekMode === "calendar_week"
-              ? "skills.filter.usedCalendarWeek"
-              : "skills.filter.usedRolling7d",
-        )}
-        uncalledChipLabel={t(
-          usageRange === "day"
-            ? "skills.filter.unusedToday"
-            : weekMode === "calendar_week"
-              ? "skills.filter.unusedCalendarWeek"
-              : "skills.filter.unusedRolling7d",
-        )}
-        appCounts={appCounts}
-        shownCount={filteredSkills.length + pluginSkillNames.size}
-        totalCount={
-          (sourceSkills?.length ?? 0) +
-          (isLocalShare ? 0 : allPluginSkillNames.size)
-        }
-        sortOrder={sortOrder}
-        onSortOrderChange={setSortOrder}
-        usageMode={usageMode}
-        onUsageModeChange={setUsageMode}
-      />
-
-      {usageError && (
-        <p
-          role="alert"
-          className="mb-2 shrink-0 text-xs text-amber-700 dark:text-amber-400"
-        >
-          {t("skills.usage.incomplete")}
-        </p>
-      )}
-
-      <ScrollArea className="-mr-3 flex-1 min-h-0" type="auto">
-        <div className="pb-24 pr-3">
-          {isLoading ? (
-            <div className="text-center py-12 text-muted-foreground">
-              {t("skills.loading")}
-            </div>
-          ) : isLocalShare && !sourceSkills?.length ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">
-              {t("share.noLocalSkills")}
-            </p>
-          ) : !skills || skills.length === 0 ? (
-            <div className="text-center py-12">
-              <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
-                <Sparkles size={24} className="text-muted-foreground" />
-              </div>
-              <h3 className="text-lg font-medium text-foreground mb-2">
-                {t("skills.noInstalled")}
-              </h3>
-              <p className="text-muted-foreground text-sm">
-                {t("skills.noInstalledDescription")}
-              </p>
-              {/* 导入已有收进了工具栏的添加菜单，空列表时直接给出首次使用的两个入口 */}
-              <div className="mt-4 flex justify-center gap-2">
+      <div className="flex flex-1 min-h-0 gap-4">
+        <div className="flex flex-1 min-w-0 min-h-0 flex-col">
+          <SkillsFilterToolbar
+            trailingSlot={
+              routingMode && treeCollapsed ? (
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
-                  disabled={interactionBlocked}
-                  onClick={() => void handleOpenImport()}
+                  onClick={() => setTreeCollapsed(false)}
+                  className="h-8 gap-1.5 rounded-lg px-2.5 text-[12px] font-medium shrink-0"
+                  title={t("skills.routing.expandTree")}
                 >
-                  <Download className="w-4 h-4" />
-                  {t("skills.import")}
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <span>{t("skills.routing.treeButton")}</span>
                 </Button>
-                <Button
-                  size="sm"
-                  disabled={interactionBlocked}
-                  onClick={handleOpenDiscovery}
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {t("skills.discover")}
-                </Button>
-              </div>
-            </div>
-          ) : filteredSkills.length === 0 ? (
-            <>
-              {updateNoticeSlot && (
-                <div className="mb-4 rounded-xl border border-border-default overflow-hidden">
-                  {updateNoticeSlot}
+              ) : undefined
+            }
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            sourceFilters={activeSourceFilters}
+            sourceLocked={isLocalShare}
+            onToggleSourceFilter={handleToggleSourceFilter}
+            enableFilter={activeEnableFilter}
+            onEnableFilterChange={handleEnableFilterChange}
+            callFilter={activeCallFilter}
+            onCallFilterChange={handleCallFilterChange}
+            showPinFilter={hybridMode}
+            pinFilter={activePinFilter}
+            onPinFilterChange={handlePinFilterChange}
+            pinCounts={pinCounts}
+            appFilters={activeAppFilters}
+            onToggleAppFilter={handleToggleAppFilter}
+            onClearAppFilters={() => setAppFilters([])}
+            appLogic={activeAppLogic}
+            onAppLogicChange={setAppLogic}
+            onClearFiltersOnly={handleClearFiltersOnly}
+            onClearAll={handleClearAllFilters}
+            hasLocalSkills={hasLocalSkills}
+            hasPluginSkills={allPluginSkillNames.size > 0}
+            repoSources={repoSources}
+            visibleSkillAppIds={visibleSkillAppIds}
+            sourceCounts={sourceCounts}
+            enableCounts={enableCounts}
+            callCounts={callCounts}
+            callSectionLabel={t(
+              usageRange === "day"
+                ? "skills.filter.callSectionToday"
+                : weekMode === "calendar_week"
+                  ? "skills.filter.callSectionCalendarWeek"
+                  : "skills.filter.callSectionRolling7d",
+            )}
+            calledChipLabel={t(
+              usageRange === "day"
+                ? "skills.filter.usedToday"
+                : weekMode === "calendar_week"
+                  ? "skills.filter.usedCalendarWeek"
+                  : "skills.filter.usedRolling7d",
+            )}
+            uncalledChipLabel={t(
+              usageRange === "day"
+                ? "skills.filter.unusedToday"
+                : weekMode === "calendar_week"
+                  ? "skills.filter.unusedCalendarWeek"
+                  : "skills.filter.unusedRolling7d",
+            )}
+            appCounts={appCounts}
+            shownCount={filteredSkills.length + pluginSkillNames.size}
+            totalCount={
+              (sourceSkills?.length ?? 0) +
+              (isLocalShare ? 0 : allPluginSkillNames.size)
+            }
+            sortOrder={sortOrder}
+            onSortOrderChange={setSortOrder}
+            usageMode={usageMode}
+            onUsageModeChange={setUsageMode}
+          />
+
+          {usageError && (
+            <p
+              role="alert"
+              className="mb-2 shrink-0 text-xs text-amber-700 dark:text-amber-400"
+            >
+              {t("skills.usage.incomplete")}
+            </p>
+          )}
+
+          <ScrollArea className="-mr-3 flex-1 min-h-0" type="auto">
+            <div className={cn("pr-3", shareBasket.isOpen ? "pb-24" : "pb-4")}>
+              {isLoading ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  {t("skills.loading")}
                 </div>
-              )}
-              {pluginUsageGroups.length > 0 ? null : (
-                <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
-                  <Search className="mb-4 h-10 w-10 opacity-40" />
-                  <p className="text-sm">
-                    {t("skills.noInstalledSearchResults")}
+              ) : isLocalShare && !sourceSkills?.length ? (
+                <p className="py-12 text-center text-sm text-muted-foreground">
+                  {t("share.noLocalSkills")}
+                </p>
+              ) : !skills || skills.length === 0 ? (
+                <div className="text-center py-12">
+                  <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
+                    <Sparkles size={24} className="text-muted-foreground" />
+                  </div>
+                  <h3 className="text-lg font-medium text-foreground mb-2">
+                    {t("skills.noInstalled")}
+                  </h3>
+                  <p className="text-muted-foreground text-sm">
+                    {t("skills.noInstalledDescription")}
                   </p>
-                  {(normalizedSearchQuery ||
-                    (!isLocalShare && activeSourceFilters.length > 0) ||
-                    activeEnableFilter !== "all" ||
-                    activeCallFilter !== "all" ||
-                    activeAppFilters.length > 0) && (
+                  {/* 导入已有收进了工具栏的添加菜单，空列表时直接给出首次使用的两个入口 */}
+                  <div className="mt-4 flex justify-center gap-2">
                     <Button
                       variant="outline"
                       size="sm"
-                      className="mt-3"
-                      onClick={handleClearAllFilters}
+                      disabled={interactionBlocked}
+                      onClick={() => void handleOpenImport()}
                     >
-                      {t("skills.filter.clearAll")}
+                      <Download className="w-4 h-4" />
+                      {t("skills.import")}
                     </Button>
-                  )}
+                    <Button
+                      size="sm"
+                      disabled={interactionBlocked}
+                      onClick={handleOpenDiscovery}
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      {t("skills.discover")}
+                    </Button>
+                  </div>
                 </div>
+              ) : filteredSkills.length === 0 ? (
+                <>
+                  {updateNoticeSlot && (
+                    <div className="mb-4 rounded-xl border border-border-default overflow-hidden">
+                      {updateNoticeSlot}
+                    </div>
+                  )}
+                  {pluginUsageGroups.length > 0 ? null : (
+                    <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
+                      <Search className="mb-4 h-10 w-10 opacity-40" />
+                      <p className="text-sm">
+                        {t("skills.noInstalledSearchResults")}
+                      </p>
+                      {(normalizedSearchQuery ||
+                        (!isLocalShare && activeSourceFilters.length > 0) ||
+                        activeEnableFilter !== "all" ||
+                        activeCallFilter !== "all" ||
+                        activePinFilter !== "all" ||
+                        activeAppFilters.length > 0) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mt-3"
+                          onClick={handleClearAllFilters}
+                        >
+                          {t("skills.filter.clearAll")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <TooltipProvider delayDuration={300}>
+                  {shareBasket.isOpen &&
+                    (() => {
+                      const shareableSkills = sortedSkills.filter(
+                        isLocalShare ? isLocalShareSkill : isShareableSkill,
+                      );
+                      const selectedInView = shareableSkills.filter((s) =>
+                        shareBasket.isSkillSelected(s.id),
+                      ).length;
+                      return (
+                        <ShareSelectionBar
+                          selectedCount={selectedInView}
+                          totalCount={shareableSkills.length}
+                          onSelectAll={() =>
+                            shareBasket.selectAllSkills(shareableSkills)
+                          }
+                          onDeselectAll={() =>
+                            shareBasket.deselectSkills(
+                              shareableSkills.map((s) => s.id),
+                            )
+                          }
+                        />
+                      );
+                    })()}
+                  <div className="rounded-xl border border-border-default overflow-hidden">
+                    {updateNoticeSlot}
+                    {sortedSkills.map((skill, index) => (
+                      <InstalledSkillListItem
+                        key={skill.id}
+                        skill={skill}
+                        hasUpdate={!!updatesMap[skill.id]}
+                        reserveUpdateSpace={reserveUpdateSpace}
+                        isUpdating={
+                          updateSkillMutation.isPending &&
+                          updateSkillMutation.variables === skill.id
+                        }
+                        actionsDisabled={interactionBlocked}
+                        appIds={visibleSkillAppIds}
+                        usageRecords={
+                          usageRecords.get(getSkillShortDir(skill)) ?? []
+                        }
+                        usageRange={usageRange}
+                        usageWeekMode={weekMode}
+                        usageBoundaries={usage.boundaries[usageRange]}
+                        usageStatus={
+                          usageSnapshot ??
+                          (usageError
+                            ? { completed: false, error: "unavailable" }
+                            : usage.data?.status)
+                        }
+                        usageMode={usageMode}
+                        showUsageBars={!(routingMode && !treeCollapsed)}
+                        showInlineActions={!(routingMode && !treeCollapsed)}
+                        hybridMode={hybridMode}
+                        isHybridPinned={pinnedSkillIdSet.has(skill.id)}
+                        onToggleHybridPin={(pinned) =>
+                          void toggleHybridPinMutation.mutateAsync({
+                            skillId: skill.id,
+                            pinned,
+                          })
+                        }
+                        docTokens={
+                          usageSnapshot?.skillDocTokens?.[
+                            getSkillShortDir(skill)
+                          ]
+                        }
+                        onToggleApp={handleToggleApp}
+                        onUninstall={() => void handleUninstall(skill)}
+                        onPreview={() => setPreviewSkill(skill)}
+                        onDeployToProject={() =>
+                          setDeployProjectSkillIds([skill.id])
+                        }
+                        onUpdate={() => handleUpdateSkill(skill)}
+                        isLast={index === sortedSkills.length - 1}
+                      />
+                    ))}
+                  </div>
+                </TooltipProvider>
               )}
-            </>
-          ) : (
-            <TooltipProvider delayDuration={300}>
-              {shareBasket.isOpen &&
-                (() => {
-                  const shareableSkills = sortedSkills.filter(
-                    isLocalShare ? isLocalShareSkill : isShareableSkill,
-                  );
-                  const selectedInView = shareableSkills.filter((s) =>
-                    shareBasket.isSkillSelected(s.id),
-                  ).length;
-                  return (
-                    <ShareSelectionBar
-                      selectedCount={selectedInView}
-                      totalCount={shareableSkills.length}
-                      onSelectAll={() =>
-                        shareBasket.selectAllSkills(shareableSkills)
-                      }
-                      onDeselectAll={() =>
-                        shareBasket.deselectSkills(
-                          shareableSkills.map((s) => s.id),
-                        )
-                      }
-                    />
-                  );
-                })()}
-              <div className="rounded-xl border border-border-default overflow-hidden">
-                {updateNoticeSlot}
-                {sortedSkills.map((skill, index) => (
-                  <InstalledSkillListItem
-                    key={skill.id}
-                    skill={skill}
-                    hasUpdate={!!updatesMap[skill.id]}
-                    reserveUpdateSpace={reserveUpdateSpace}
-                    isUpdating={
-                      updateSkillMutation.isPending &&
-                      updateSkillMutation.variables === skill.id
-                    }
-                    actionsDisabled={interactionBlocked}
-                    appIds={visibleSkillAppIds}
-                    usageRecords={
-                      usageRecords.get(getSkillShortDir(skill)) ?? []
-                    }
-                    usageRange={usageRange}
-                    usageWeekMode={weekMode}
-                    usageBoundaries={usage.boundaries[usageRange]}
-                    usageStatus={
-                      usageSnapshot ??
-                      (usageError
-                        ? { completed: false, error: "unavailable" }
-                        : usage.data?.status)
-                    }
-                    usageMode={usageMode}
-                    docTokens={
-                      usageSnapshot?.skillDocTokens?.[getSkillShortDir(skill)]
-                    }
-                    onToggleApp={handleToggleApp}
-                    onUninstall={() => void handleUninstall(skill)}
-                    onPreview={() => setPreviewSkill(skill)}
-                    onDeployToProject={() =>
-                      setDeployProjectSkillIds([skill.id])
-                    }
-                    onUpdate={() => handleUpdateSkill(skill)}
-                    isLast={index === sortedSkills.length - 1}
-                  />
-                ))}
-              </div>
-            </TooltipProvider>
-          )}
-          <PluginSkillsSection
-            groups={pluginUsageGroups}
-            hasInstalledSkillsAbove={filteredSkills.length > 0}
-            searchQuery={searchQuery}
-            expandedPlugins={expandedPlugins}
-            onToggleExpand={(plugin) =>
-              setExpandedPlugins((current) => {
-                const next = new Set(current);
-                if (!next.delete(plugin)) next.add(plugin);
-                return next;
-              })
-            }
-            pluginDescriptions={pluginDescriptions}
-            pluginSources={pluginSources}
-            pluginStates={pluginStates.data}
-            togglePluginPending={togglePlugin.isPending}
-            onTogglePlugin={(vars, options) =>
-              togglePlugin.mutate(vars, options)
-            }
-            usageBoundaries={usage.boundaries[usageRange]}
-            usageRange={usageRange}
-            weekMode={weekMode}
-            usageSnapshot={usageSnapshot}
-            usageMode={usageMode}
-          />
+              <PluginSkillsSection
+                groups={pluginUsageGroups}
+                hasInstalledSkillsAbove={filteredSkills.length > 0}
+                searchQuery={searchQuery}
+                expandedPlugins={expandedPlugins}
+                onToggleExpand={(plugin) =>
+                  setExpandedPlugins((current) => {
+                    const next = new Set(current);
+                    if (!next.delete(plugin)) next.add(plugin);
+                    return next;
+                  })
+                }
+                pluginDescriptions={pluginDescriptions}
+                pluginSources={pluginSources}
+                pluginStates={pluginStates.data}
+                togglePluginPending={togglePlugin.isPending}
+                onTogglePlugin={(vars, options) =>
+                  togglePlugin.mutate(vars, options)
+                }
+                usageBoundaries={usage.boundaries[usageRange]}
+                usageRange={usageRange}
+                weekMode={weekMode}
+                usageSnapshot={usageSnapshot}
+                usageMode={usageMode}
+              />
+            </div>
+          </ScrollArea>
         </div>
-      </ScrollArea>
+
+        {routingMode && !treeCollapsed && (
+          <SkillRouterTreeSidebar
+            installedSkills={rawSkills ?? []}
+            routerState={routerState}
+            supportedFoldAppIds={visibleSkillAppIds}
+            onCollapse={() => setTreeCollapsed(true)}
+          />
+        )}
+      </div>
 
       {confirmDialog && (
         <ConfirmDialog
