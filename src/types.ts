@@ -157,6 +157,8 @@ export interface Settings {
   skillUsageWeekMode?: SkillUsageWeekMode;
   // Skills 自动检查更新频率："off" | "startup" | "6h"（默认）| "24h"
   skillUpdateCheckInterval?: SkillUpdateCheckInterval;
+  // 主列表与技能路由勾选是否双向同步（默认关闭）
+  skillRouterBidirectionalSync?: boolean;
 
   // ===== MCP 设置 =====
   // 进入 MCP 页面时是否自动探测超过 TTL 的远程 HTTP/SSE 服务（默认开启）

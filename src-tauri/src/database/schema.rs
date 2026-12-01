@@ -112,6 +112,12 @@ impl Database {
 
         // 9-12. 项目级 Skills & Rules 工作区表（本机专属，不参与云同步）
         Self::create_project_workspace_tables(conn)?;
+        // 13. Skill 路由规则表
+        Self::create_skill_routes_table(conn)?;
+        // 14. Skill 折叠路由（mskills-router）启用表
+        Self::create_skill_router_fold_table(conn)?;
+        // 15. Skill 混合模式置顶平铺表
+        Self::create_skill_router_hybrid_pins_table(conn)?;
         if Self::has_column(conn, "skills", "installation_id")? {
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_installation_id
@@ -227,6 +233,62 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        Ok(())
+    }
+
+    fn create_skill_routes_table(conn: &Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS skill_routes (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                enabled BOOLEAN NOT NULL DEFAULT 1,
+                priority INTEGER NOT NULL DEFAULT 100,
+                scope TEXT NOT NULL DEFAULT 'global',
+                project_id TEXT,
+                target_skill_id TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'prefer',
+                triggers_json TEXT NOT NULL DEFAULT '{}',
+                excludes_json TEXT NOT NULL DEFAULT '{}',
+                apps_json TEXT NOT NULL DEFAULT '[\"*\"]',
+                note TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_skill_routes_priority
+             ON skill_routes(priority DESC, created_at ASC)",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    fn create_skill_router_fold_table(conn: &Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS skill_router_fold_apps (
+                skill_id TEXT NOT NULL,
+                app TEXT NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (skill_id, app)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    fn create_skill_router_hybrid_pins_table(conn: &Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS skill_router_hybrid_pins (
+                skill_id TEXT PRIMARY KEY,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
@@ -477,6 +539,21 @@ impl Database {
                         }
                         Self::create_project_workspace_tables(conn)?;
                         Self::set_user_version(conn, 28)?;
+                    }
+                    28 => {
+                        log::info!("迁移数据库从 v28 到 v29（Skill 路由规则表 skill_routes）");
+                        Self::create_skill_routes_table(conn)?;
+                        Self::set_user_version(conn, 29)?;
+                    }
+                    29 => {
+                        log::info!("迁移数据库从 v29 到 v30（Skill 折叠路由启用表 skill_router_fold_apps）");
+                        Self::create_skill_router_fold_table(conn)?;
+                        Self::set_user_version(conn, 30)?;
+                    }
+                    30 => {
+                        log::info!("迁移数据库从 v30 到 v31（Skill 混合模式置顶表 skill_router_hybrid_pins）");
+                        Self::create_skill_router_hybrid_pins_table(conn)?;
+                        Self::set_user_version(conn, 31)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(

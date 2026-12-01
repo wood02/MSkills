@@ -732,7 +732,7 @@ impl SkillService {
         Ok(())
     }
 
-    fn get_distinct_app_skills_dir(ssot_dir: &Path, app: &AppType) -> Result<PathBuf> {
+    pub(crate) fn get_distinct_app_skills_dir(ssot_dir: &Path, app: &AppType) -> Result<PathBuf> {
         let app_dir = Self::get_app_skills_dir(app)?;
         Self::ensure_distinct_skill_roots(ssot_dir, &app_dir, app)?;
         Ok(app_dir)
@@ -781,7 +781,7 @@ impl SkillService {
                 let mut updated = existing.clone();
                 updated.apps.set_enabled_for(current_app, true);
                 db.save_skill(&updated)?;
-                Self::sync_to_app_dir(&updated.directory, current_app)?;
+                Self::sync_new_or_updated_skill_for_app_unlocked(db, &updated, current_app)?;
                 log::info!(
                     "Skill {} 已存在，更新 {:?} 启用状态",
                     updated.name,
@@ -1215,6 +1215,18 @@ impl SkillService {
 
         // 从数据库删除
         db.delete_skill(id)?;
+        let _ = db.delete_skill_router_fold_for_skill(id);
+        if db
+            .get_skill_delivery_mode()
+            .ok()
+            .is_some_and(|m| m.is_router_managed())
+        {
+            for app in crate::services::skill_router::fold_apps_list() {
+                if let Err(err) = Self::sync_to_app_unlocked(db, &app) {
+                    log::warn!("卸载 Skill {id} 后刷新 {app:?} mskills-router 失败: {err}");
+                }
+            }
+        }
 
         // 记录/警告受影响的项目引用（默认保留拷贝或由用户显式清理软链）
         log::info!(
@@ -1758,12 +1770,24 @@ impl SkillService {
         updated_skill.apps.pi = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Pi);
 
         // 同步到所有已启用的应用目录
-        for app in updated_skill.apps.enabled_apps() {
-            if matches!(app, AppType::Pi | AppType::Mcode) {
-                continue;
+        if db.get_skill_delivery_mode()?.is_router_managed() {
+            let fold_map = db.list_skill_router_fold_apps()?;
+            let folded_apps = fold_map.get(&updated_skill.id).cloned().unwrap_or_default();
+            for app in crate::services::skill_router::fold_apps_list() {
+                if folded_apps.is_enabled_for(&app) {
+                    if let Err(e) = Self::sync_to_app_unlocked(db, &app) {
+                        log::warn!("更新后刷新 {app:?} mskills-router 失败: {e}");
+                    }
+                }
             }
-            if let Err(e) = Self::sync_to_app_dir(&updated_skill.directory, &app) {
-                log::warn!("同步更新后的 skill 到 {:?} 失败: {e}", app);
+        } else {
+            for app in updated_skill.apps.enabled_apps() {
+                if matches!(app, AppType::Pi | AppType::Mcode) {
+                    continue;
+                }
+                if let Err(e) = Self::sync_to_app_dir(&updated_skill.directory, &app) {
+                    log::warn!("同步更新后的 skill 到 {:?} 失败: {e}", app);
+                }
             }
         }
 
@@ -2357,7 +2381,10 @@ impl SkillService {
         }
 
         if !restored_skill.apps.is_empty() {
-            if let Err(err) = Self::sync_to_app_dir(&restored_skill.directory, current_app) {
+            if let Err(err) =
+                Self::sync_new_or_updated_skill_for_app_unlocked(db, &restored_skill, current_app)
+            {
+                let _ = db.delete_skill_router_fold_for_skill(&restored_skill.id);
                 let _ = db.delete_skill(&restored_skill.id);
                 let _ = fs::remove_dir_all(&restore_path);
                 return Err(err);
@@ -2593,6 +2620,11 @@ impl SkillService {
                 "Skill name must use lowercase letters, digits and hyphens: {dir_name}"
             ));
         }
+        if dir_name.eq_ignore_ascii_case(crate::services::skill_router::ROUTER_SKILL_DIR) {
+            return Err(anyhow!(
+                "Skill name '{dir_name}' is reserved for MSkills Router"
+            ));
+        }
         let dest = Self::get_ssot_dir()?.join(&dir_name);
         if dest.exists()
             || db
@@ -2751,10 +2783,22 @@ impl SkillService {
                 sync_errors.push(format!("{}: {error}", destination.display()));
             }
         }
-        for app in AppType::all() {
-            if !matches!(app, AppType::Pi) && skill.apps.is_enabled_for(&app) {
-                if let Err(error) = Self::sync_to_app_dir(&skill.directory, &app) {
-                    sync_errors.push(format!("{}: {error}", app.as_str()));
+        if db.get_skill_delivery_mode()?.is_router_managed() {
+            let fold_map = db.list_skill_router_fold_apps()?;
+            let folded_apps = fold_map.get(&skill.id).cloned().unwrap_or_default();
+            for app in crate::services::skill_router::fold_apps_list() {
+                if folded_apps.is_enabled_for(&app) {
+                    if let Err(error) = Self::sync_to_app_unlocked(db, &app) {
+                        sync_errors.push(format!("{}: {error}", app.as_str()));
+                    }
+                }
+            }
+        } else {
+            for app in AppType::all() {
+                if !matches!(app, AppType::Pi) && skill.apps.is_enabled_for(&app) {
+                    if let Err(error) = Self::sync_to_app_dir(&skill.directory, &app) {
+                        sync_errors.push(format!("{}: {error}", app.as_str()));
+                    }
                 }
             }
         }
@@ -2793,28 +2837,45 @@ impl SkillService {
             skill.apps.is_enabled_for(app)
         };
 
+        let delivery_mode = db.get_skill_delivery_mode()?;
+        let bidirectional_sync = crate::settings::get_skill_router_bidirectional_sync();
+        let supports_fold = crate::services::skill_router::app_supports_fold(app);
+
         // 更新状态
         skill.apps.set_enabled_for(app, enabled);
 
-        // 同步文件
-        if enabled {
-            Self::sync_to_app_dir(&skill.directory, app)?;
+        if delivery_mode.is_router_managed() && supports_fold {
+            // 折叠/混合模式下主列表不向磁盘写入平铺软链；仅在开启双向同步时联动更新折叠路由并刷新磁盘
+            db.update_skill_selection(id, app, &skill.apps)?;
+            if bidirectional_sync {
+                db.set_skill_router_fold_app(id, app, enabled)?;
+                Self::sync_to_app_unlocked(db, app)?;
+            }
         } else {
-            Self::remove_from_app(&skill.directory, app)?;
-        }
-
-        if let Err(error) = db.update_skill_selection(id, app, &skill.apps) {
-            let rollback = if was_enabled {
-                Self::sync_to_app_dir(&skill.directory, app)
+            // 同步文件
+            if enabled {
+                Self::sync_to_app_dir(&skill.directory, app)?;
             } else {
-                Self::remove_from_app(&skill.directory, app)
-            };
-            return match rollback {
-                Ok(()) => Err(error.into()),
-                Err(rollback) => Err(anyhow!(
-                    "{error}; restoring skill state also failed: {rollback}"
-                )),
-            };
+                Self::remove_from_app(&skill.directory, app)?;
+            }
+
+            if let Err(error) = db.update_skill_selection(id, app, &skill.apps) {
+                let rollback = if was_enabled {
+                    Self::sync_to_app_dir(&skill.directory, app)
+                } else {
+                    Self::remove_from_app(&skill.directory, app)
+                };
+                return match rollback {
+                    Ok(()) => Err(error.into()),
+                    Err(rollback) => Err(anyhow!(
+                        "{error}; restoring skill state also failed: {rollback}"
+                    )),
+                };
+            }
+
+            if bidirectional_sync && supports_fold {
+                db.set_skill_router_fold_app(id, app, enabled)?;
+            }
         }
 
         log::info!("Skill {} 的 {:?} 状态已更新为 {}", skill.name, app, enabled);
@@ -2860,7 +2921,11 @@ impl SkillService {
                     continue;
                 }
                 let dir_name = entry.file_name().to_string_lossy().to_string();
-                if dir_name.starts_with('.') || managed_dirs.contains(&dir_name) {
+                if dir_name.starts_with('.')
+                    || dir_name
+                        .eq_ignore_ascii_case(crate::services::skill_router::ROUTER_SKILL_DIR)
+                    || managed_dirs.contains(&dir_name)
+                {
                     continue;
                 }
 
@@ -3054,6 +3119,15 @@ impl SkillService {
             // 保存到数据库
             db.save_skill(&skill)?;
 
+            if db.get_skill_delivery_mode()?.is_router_managed() {
+                for app in skill.apps.enabled_apps() {
+                    if crate::services::skill_router::app_supports_fold(&app) {
+                        db.set_skill_router_fold_app(&skill.id, &app, true)?;
+                        let _ = Self::sync_to_app_unlocked(db, &app);
+                    }
+                }
+            }
+
             imported.push(skill);
         }
 
@@ -3100,7 +3174,7 @@ impl SkillService {
     }
 
     /// 检查路径是否为符号链接
-    fn is_symlink(path: &Path) -> bool {
+    pub(crate) fn is_symlink(path: &Path) -> bool {
         path.symlink_metadata()
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false)
@@ -3129,15 +3203,39 @@ impl SkillService {
         Ok(())
     }
 
+    fn sync_new_or_updated_skill_for_app_unlocked(
+        db: &Arc<Database>,
+        skill: &InstalledSkill,
+        app: &AppType,
+    ) -> Result<()> {
+        if db.get_skill_delivery_mode()?.is_router_managed()
+            && crate::services::skill_router::app_supports_fold(app)
+        {
+            db.set_skill_router_fold_app(&skill.id, app, true)?;
+            return Self::sync_to_app_unlocked(db, app);
+        }
+        if crate::settings::get_skill_router_bidirectional_sync()
+            && crate::services::skill_router::app_supports_fold(app)
+        {
+            db.set_skill_router_fold_app(&skill.id, app, true)?;
+        }
+        Self::sync_to_app_dir(&skill.directory, app)
+    }
+
     fn persist_and_sync_new_skill(
         db: &Arc<Database>,
         skill: &InstalledSkill,
         app: &AppType,
     ) -> Result<()> {
         let source = Self::get_ssot_dir()?.join(&skill.directory);
-        Self::preflight_install_destination(&source, &skill.directory, app)?;
+        let is_router = db.get_skill_delivery_mode()?.is_router_managed()
+            && crate::services::skill_router::app_supports_fold(app);
+        if !is_router {
+            Self::preflight_install_destination(&source, &skill.directory, app)?;
+        }
         db.save_skill(skill)?;
-        if let Err(error) = Self::sync_to_app_dir(&skill.directory, app) {
+        if let Err(error) = Self::sync_new_or_updated_skill_for_app_unlocked(db, skill, app) {
+            let _ = db.delete_skill_router_fold_for_skill(&skill.id);
             if let Err(rollback_error) = db.delete_skill(&skill.id) {
                 log::error!(
                     "Failed to roll back Skill {} after sync error: {rollback_error}",
@@ -3275,6 +3373,53 @@ impl SkillService {
     /// - Auto: 优先尝试 symlink，失败时回退到 copy
     /// - Symlink: 仅使用 symlink
     /// - Copy: 仅使用文件复制
+    pub(crate) fn project_skill_dir_to_dest(
+        source: &Path,
+        dest: &Path,
+        directory: &str,
+    ) -> Result<()> {
+        Self::validate_sync_source_dir(source, directory)?;
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let sync_method = Self::get_sync_method();
+
+        match sync_method {
+            SyncMethod::Auto => {
+                if dest.exists() && !Self::is_symlink(dest) {
+                    Self::replace_dest_with_copy(source, dest, directory)?;
+                    return Ok(());
+                }
+
+                if Self::is_symlink(dest) {
+                    Self::remove_path(dest)?;
+                }
+
+                match Self::create_symlink(source, dest) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => {
+                        log::warn!(
+                            "Symlink 创建失败，将回退到文件复制: {} -> {}. 错误: {err:#}",
+                            source.display(),
+                            dest.display()
+                        );
+                    }
+                }
+                Self::replace_dest_with_copy(source, dest, directory)?;
+            }
+            SyncMethod::Symlink => {
+                if dest.exists() || Self::is_symlink(dest) {
+                    Self::remove_path(dest)?;
+                }
+                Self::create_symlink(source, dest)?;
+            }
+            SyncMethod::Copy => {
+                Self::replace_dest_with_copy(source, dest, directory)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn sync_to_app_dir(directory: &str, app: &AppType) -> Result<()> {
         if matches!(app, AppType::ClaudeDesktop) {
             return Ok(());
@@ -3298,55 +3443,13 @@ impl SkillService {
             Self::ensure_pi_skill_destination_matches(&source, &dest, &directory)?;
         }
 
-        let sync_method = Self::get_sync_method();
-
-        match sync_method {
-            SyncMethod::Auto => {
-                if dest.exists() && !Self::is_symlink(&dest) {
-                    Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                    log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-                    return Ok(());
-                }
-
-                if Self::is_symlink(&dest) {
-                    Self::remove_path(&dest)?;
-                }
-
-                // 优先尝试 symlink
-                match Self::create_symlink(&source, &dest) {
-                    Ok(()) => {
-                        log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
-                        return Ok(());
-                    }
-                    Err(err) => {
-                        log::warn!(
-                            "Symlink 创建失败，将回退到文件复制: {} -> {}. 错误: {err:#}",
-                            source.display(),
-                            dest.display()
-                        );
-                    }
-                }
-                // Fallback 到 copy
-                Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-            }
-            SyncMethod::Symlink => {
-                if dest.exists() || Self::is_symlink(&dest) {
-                    Self::remove_path(&dest)?;
-                }
-                Self::create_symlink(&source, &dest)?;
-                log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
-            }
-            SyncMethod::Copy => {
-                Self::replace_dest_with_copy(&source, &dest, &directory)?;
-                log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
-            }
-        }
+        Self::project_skill_dir_to_dest(&source, &dest, &directory)?;
+        log::debug!("Skill {directory} 已同步到 {app:?}");
 
         Ok(())
     }
 
-    /// 根据当前数据库记录，幂等刷新一个 Skill 目录已启用的全部全局 App 目录。
+    /// 根据当前数据库记录与当前分发模式，幂等刷新一个 Skill 目录已启用的全部全局 App 目录。
     pub(crate) fn refresh_enabled_app_directories_for_dir(
         db: &Arc<Database>,
         directory: &str,
@@ -3361,8 +3464,27 @@ impl SkillService {
         if !source.is_dir() {
             return Ok(());
         }
+
+        let delivery_mode = db.get_skill_delivery_mode()?;
+        if delivery_mode.is_router_managed() {
+            let fold_map = db.list_skill_router_fold_apps()?;
+            let fold_apps = fold_map.get(&skill.id);
+            for app in crate::services::skill_router::fold_apps_list() {
+                if fold_apps.is_some_and(|apps| apps.is_enabled_for(&app))
+                    || skill.apps.is_enabled_for(&app)
+                {
+                    Self::sync_to_app_unlocked(db, &app)?;
+                }
+            }
+        }
+
         for app in skill.apps.enabled_apps() {
             if matches!(app, AppType::ClaudeDesktop) {
+                continue;
+            }
+            if delivery_mode.is_router_managed()
+                && crate::services::skill_router::app_supports_fold(&app)
+            {
                 continue;
             }
             if matches!(app, AppType::Pi | AppType::Mcode) {
@@ -3573,7 +3695,7 @@ impl SkillService {
     }
 
     /// 删除路径（支持 symlink 和真实目录）
-    fn remove_path(path: &Path) -> Result<()> {
+    pub(crate) fn remove_path(path: &Path) -> Result<()> {
         if Self::is_symlink(path) {
             // 符号链接：仅删除链接本身，不影响源文件
             #[cfg(unix)]
@@ -3720,7 +3842,7 @@ impl SkillService {
     }
 
     /// Caller must hold either the Skills state read or write guard.
-    fn sync_to_app_unlocked(db: &Arc<Database>, app: &AppType) -> Result<()> {
+    pub(crate) fn sync_to_app_unlocked(db: &Arc<Database>, app: &AppType) -> Result<()> {
         // OpenClaw 不支持 Skills，`~/.openclaw/skills` 归它自己：里面和受管 Skill 同名的
         // 真实目录不能被当成「已关掉的投影」删掉（移植自 v4 081fdd4d）。
         if matches!(
@@ -3733,11 +3855,112 @@ impl SkillService {
         let skills = db.get_all_installed_skills()?;
         let ssot_dir = Self::get_ssot_dir()?;
         let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
+        let delivery_mode = db.get_skill_delivery_mode()?;
 
         let indexed_skills: HashMap<String, &InstalledSkill> = skills
             .values()
             .map(|skill| (skill.directory.to_lowercase(), skill))
             .collect();
+
+        if delivery_mode.is_router_managed() {
+            let is_hybrid = delivery_mode == crate::database::SkillDeliveryMode::Hybrid;
+            let pin_set: HashSet<String> = if is_hybrid {
+                db.list_skill_router_hybrid_pins()?.into_iter().collect()
+            } else {
+                HashSet::new()
+            };
+            let fold_map = if is_hybrid {
+                db.list_skill_router_fold_apps()?
+            } else {
+                HashMap::new()
+            };
+            let flat_skills: Vec<&InstalledSkill> = if is_hybrid {
+                skills
+                    .values()
+                    .filter(|skill| {
+                        pin_set.contains(&skill.id)
+                            && fold_map
+                                .get(&skill.id)
+                                .is_some_and(|apps| apps.is_enabled_for(app))
+                            && Self::require_valid_directory(&skill.directory).is_ok()
+                            && !skill.directory.eq_ignore_ascii_case(
+                                crate::services::skill_router::ROUTER_SKILL_DIR,
+                            )
+                            && ssot_dir.join(&skill.directory).join("SKILL.md").is_file()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let keep_flat_dirs: HashSet<String> = flat_skills
+                .iter()
+                .map(|skill| skill.directory.to_lowercase())
+                .collect();
+
+            // 1. 先准备目标折叠目录 `mskills-router/` 与混合模式外层平铺投影，失败时不破坏旧分发
+            let excluded = if is_hybrid { Some(&pin_set) } else { None };
+            crate::services::skill_router::sync_fold_directory_for_app_unlocked(
+                db, app, &skills, excluded,
+            )
+            .map_err(|e| anyhow!("{e}"))?;
+
+            let mut conflict_warnings: Vec<String> = Vec::new();
+            for skill in &flat_skills {
+                if let Err(err) = Self::sync_to_app_dir(&skill.directory, app) {
+                    log::warn!(
+                        "混合模式平铺同步 skill {} 到 {app:?} 失败，跳过该条: {err}",
+                        skill.directory
+                    );
+                    conflict_warnings.push(format!("{}: {err}", skill.directory));
+                }
+            }
+
+            // 2. 再清理不应留在外层的受托管平铺投影；清理前验证归属，保护同名的用户独立目录
+            if app_dir.exists() {
+                for entry in fs::read_dir(&app_dir)? {
+                    let entry = entry?;
+                    let path = entry.path();
+                    let dir_name = entry.file_name().to_string_lossy().to_string();
+
+                    if dir_name.starts_with('.')
+                        || dir_name
+                            .eq_ignore_ascii_case(crate::services::skill_router::ROUTER_SKILL_DIR)
+                        || keep_flat_dirs.contains(&dir_name.to_lowercase())
+                    {
+                        continue;
+                    }
+
+                    if Self::is_symlink_to_ssot(&path, &ssot_dir) {
+                        Self::remove_path(&path)?;
+                        continue;
+                    }
+
+                    if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
+                        let source = ssot_dir.join(&skill.directory);
+                        if let Err(err) =
+                            Self::remove_verified_pi_destination(&source, &path, &skill.directory)
+                        {
+                            log::warn!("折叠/混合模式保留未托管同名目录 {}: {err}", path.display());
+                            conflict_warnings.push(format!("{dir_name}: {err}"));
+                        }
+                    }
+                }
+            }
+
+            if !conflict_warnings.is_empty() {
+                return Err(anyhow!(
+                    "已保留未托管或冲突目录: {}",
+                    conflict_warnings.join("; ")
+                ));
+            }
+            return Ok(());
+        }
+
+        // 主列表平铺模式：移除历史残留的受托管 mskills-router 目录
+        if let Err(err) = crate::services::skill_router::remove_fold_directory_for_app(app) {
+            log::warn!("清理 {app:?} mskills-router 目录失败: {err}");
+            return Err(anyhow!("{err}"));
+        }
 
         // Unselected MCode directories may have been installed outside MSkills.
         // Explicit disable/uninstall handles removal of managed deployments.
@@ -3747,7 +3970,10 @@ impl SkillService {
                 let path = entry.path();
                 let dir_name = entry.file_name().to_string_lossy().to_string();
 
-                if dir_name.starts_with('.') {
+                if dir_name.starts_with('.')
+                    || dir_name
+                        .eq_ignore_ascii_case(crate::services::skill_router::ROUTER_SKILL_DIR)
+                {
                     continue;
                 }
 

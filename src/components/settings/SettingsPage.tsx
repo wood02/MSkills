@@ -43,6 +43,7 @@ import { SkillStorageLocationSettings } from "@/components/settings/SkillStorage
 import { SkillSyncMethodSettings } from "@/components/settings/SkillSyncMethodSettings";
 import { SkillUsageWeekModeSettings } from "@/components/settings/SkillUsageWeekModeSettings";
 import { SkillUpdateCheckSettings } from "@/components/settings/SkillUpdateCheckSettings";
+import { SkillBidirectionalSyncSettings } from "@/components/settings/SkillBidirectionalSyncSettings";
 import { McpSettings } from "@/components/settings/McpSettings";
 import { TerminalSettings } from "@/components/settings/TerminalSettings";
 import { AppConfigDirSettings } from "@/components/settings/AppConfigDirSettings";
@@ -361,6 +362,14 @@ export function SettingsPage({
                           onChange={(interval) =>
                             handleAutoSave({
                               skillUpdateCheckInterval: interval,
+                            })
+                          }
+                        />
+                        <SkillBidirectionalSyncSettings
+                          value={Boolean(settings.skillRouterBidirectionalSync)}
+                          onUpdated={(enabled) =>
+                            updateSettings({
+                              skillRouterBidirectionalSync: enabled,
                             })
                           }
                         />

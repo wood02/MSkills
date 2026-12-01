@@ -12,6 +12,8 @@ use crate::prompt::Prompt;
 const SEGMENT_START_PREFIX: &str = "<!-- mskills:start id=\"";
 const SEGMENT_END_PREFIX: &str = "<!-- mskills:end id=\"";
 const SEGMENT_MARKER_SUFFIX: &str = "\" -->";
+pub(crate) const ROUTER_START_MARKER: &str = "<!-- mskills:router:start -->";
+pub(crate) const ROUTER_END_MARKER: &str = "<!-- mskills:router:end -->";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LivePromptSegment {
@@ -97,9 +99,10 @@ pub(crate) fn is_rtk_reference_line(line: &str) -> bool {
     trimmed == "@RTK.md" || (trimmed.starts_with('@') && trimmed.ends_with("/RTK.md"))
 }
 
-/// 从带或不带 RTK `@RTK.md` 引用的旧单选文件中拆分出外置 `@RTK.md` 与正文
+/// 从带或不带 RTK `@RTK.md` 引用及路由托管块的旧单选文件中拆分出外置前缀、正文与外置后缀
 pub(crate) fn split_rtk_lines(raw: &str) -> (String, String, String) {
-    let lines: Vec<&str> = raw.split('\n').collect();
+    let (without_router, router_block) = extract_router_section(raw);
+    let lines: Vec<&str> = without_router.split('\n').collect();
     let mut start = 0;
     let mut end = lines.len();
     let mut prefix_lines: Vec<&str> = Vec::new();
@@ -135,7 +138,71 @@ pub(crate) fn split_rtk_lines(raw: &str) -> (String, String, String) {
     suffix_lines.reverse();
 
     let body = normalize_external_lines(&lines[start..end]);
-    (prefix_lines.join("\n"), body, suffix_lines.join("\n"))
+    let mut suffix = suffix_lines.join("\n");
+    if let Some(router) = router_block {
+        if !suffix.is_empty() {
+            suffix.push_str("\n\n");
+        }
+        suffix.push_str(&router);
+    }
+    (prefix_lines.join("\n"), body, suffix)
+}
+
+/// 从文件中拆分出 MSkills 路由托管块（`<!-- mskills:router:start/end -->`）与其余文本
+pub(crate) fn extract_router_section(raw: &str) -> (String, Option<String>) {
+    let normalized = raw.replace("\r\n", "\n");
+    let mut outside_lines = Vec::new();
+    let mut router_lines = Vec::new();
+    let mut in_router = false;
+    let mut found = false;
+
+    for line in normalized.split('\n') {
+        let trimmed = line.trim();
+        if !in_router && trimmed == ROUTER_START_MARKER {
+            in_router = true;
+            found = true;
+            router_lines.push(line);
+            continue;
+        }
+        if in_router {
+            router_lines.push(line);
+            if trimmed == ROUTER_END_MARKER {
+                in_router = false;
+            }
+            continue;
+        }
+        outside_lines.push(line);
+    }
+
+    if !found || in_router {
+        return (normalized, None);
+    }
+
+    let cleaned = normalize_external_lines(&outside_lines);
+    let block = router_lines.join("\n").trim().to_string();
+    (cleaned, Some(block))
+}
+
+/// 将路由托管块写入或移除出目标文件（保留其余用户正文与提示词分段）
+pub(crate) fn upsert_router_section(raw: &str, block: Option<&str>) -> String {
+    let (base, _) = extract_router_section(raw);
+    let trimmed_base = base.trim_matches('\n');
+    match block.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(section) => {
+            if trimmed_base.is_empty() {
+                format!("{section}\n")
+            } else {
+                format!("{trimmed_base}\n\n{section}\n")
+            }
+        }
+        None => {
+            if trimmed_base.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed_base}\n")
+            }
+        }
+    }
 }
 
 /// 解析目标提示词文件：识别 `<!-- mskills:start/end id="..." -->` 分段与外部保留内容

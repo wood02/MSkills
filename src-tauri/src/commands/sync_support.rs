@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 use crate::error::AppError;
-use crate::services::PromptService;
+use crate::services::{skill_router, PromptService, SkillService};
 use crate::settings;
 use crate::store::AppState;
 
@@ -13,6 +13,11 @@ pub(crate) fn run_post_import_sync(app_state: &AppState) -> Result<(), AppError>
     }
     if let Err(error) = settings::reload_settings() {
         failures.push(format!("settings cache: {error}"));
+    }
+    for app in skill_router::fold_apps_list() {
+        if let Err(error) = SkillService::sync_to_app(&app_state.db, &app) {
+            failures.push(format!("skills({}): {error}", app.as_str()));
+        }
     }
 
     match app_state.db.get_log_config() {
