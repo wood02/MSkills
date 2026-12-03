@@ -21,7 +21,7 @@ export function Toaster() {
           title: "text-sm font-semibold",
           description: "text-xs text-muted-foreground leading-relaxed",
           closeButton:
-            "!left-auto !right-2 !top-2 !transform-none !border-0 !bg-transparent !shadow-none rounded-full p-1 text-muted-foreground transition-colors hover:!bg-foreground/10 hover:text-foreground",
+            "!left-auto !right-1 !top-1 !h-5 !w-5 !p-0 !transform-none !border-0 !bg-transparent !shadow-none rounded-full text-muted-foreground transition-colors hover:!bg-foreground/10 hover:text-foreground",
           actionButton:
             "rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90",
         },

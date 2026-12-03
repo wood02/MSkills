@@ -1182,12 +1182,6 @@ export const ProjectsPage: React.FC = () => {
                           : "border-transparent hover:border-border/80 hover:bg-background/80"
                       }`}
                     >
-                      {selected && (
-                        <span
-                          aria-hidden
-                          className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-sky-500"
-                        />
-                      )}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
                           <span

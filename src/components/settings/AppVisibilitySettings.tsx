@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check } from "lucide-react";
+import { Check, Undo2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ProviderIcon";
@@ -42,6 +43,7 @@ export function AppVisibilitySettings({
   onChange,
 }: AppVisibilitySettingsProps) {
   const { t } = useTranslation();
+  const [history, setHistory] = useState<VisibleApps[]>([]);
 
   const visibleApps: VisibleApps = settings.visibleApps ?? DEFAULT_VISIBLE_APPS;
   const visibleCount = APP_CONFIG.filter(
@@ -49,6 +51,13 @@ export function AppVisibilitySettings({
   ).length;
 
   const allSelected = visibleCount === APP_CONFIG.length;
+  const canDeselectAll = visibleCount > 1;
+  const canUndo = history.length > 0;
+
+  const commitVisibleApps = (nextVisibleApps: VisibleApps) => {
+    setHistory((prev) => [...prev.slice(-19), { ...visibleApps }]);
+    onChange({ visibleApps: nextVisibleApps });
+  };
 
   const handleSelectAll = () => {
     if (allSelected) return;
@@ -58,7 +67,32 @@ export function AppVisibilitySettings({
       nextVisibleApps[app.id] = true;
     }
 
-    onChange({ visibleApps: nextVisibleApps });
+    commitVisibleApps(nextVisibleApps);
+  };
+
+  const handleDeselectAll = () => {
+    if (!canDeselectAll) return;
+
+    // Preserve the first currently visible app so at least one app stays enabled.
+    const keptAppId =
+      APP_CONFIG.find(
+        (app) => visibleApps[app.id] ?? DEFAULT_VISIBLE_APPS[app.id] ?? true,
+      )?.id ?? APP_CONFIG[0].id;
+
+    const nextVisibleApps: VisibleApps = { ...visibleApps };
+    for (const app of APP_CONFIG) {
+      nextVisibleApps[app.id] = app.id === keptAppId;
+    }
+
+    commitVisibleApps(nextVisibleApps);
+  };
+
+  const handleUndo = () => {
+    if (history.length === 0) return;
+
+    const previous = history[history.length - 1];
+    setHistory((prev) => prev.slice(0, -1));
+    onChange({ visibleApps: previous });
   };
 
   const handleToggle = (appId: AppId) => {
@@ -67,11 +101,9 @@ export function AppVisibilitySettings({
     // Prevent disabling the last visible app
     if (isCurrentlyVisible && visibleCount <= 1) return;
 
-    onChange({
-      visibleApps: {
-        ...visibleApps,
-        [appId]: !isCurrentlyVisible,
-      },
+    commitVisibleApps({
+      ...visibleApps,
+      [appId]: !isCurrentlyVisible,
     });
   };
 
@@ -90,15 +122,31 @@ export function AppVisibilitySettings({
                 defaultValue: "已选 {{selected}} / {{total}}",
               })}
             </span>
+            {canUndo && (
+              <button
+                type="button"
+                onClick={handleUndo}
+                className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Undo2 className="h-3 w-3" />
+                {t("settings.appVisibility.undo", {
+                  defaultValue: "撤回",
+                })}
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleSelectAll}
-              disabled={allSelected}
+              onClick={allSelected ? handleDeselectAll : handleSelectAll}
+              disabled={allSelected ? !canDeselectAll : false}
               className="inline-flex items-center rounded-full border border-border/80 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border/80 disabled:hover:bg-background disabled:hover:text-foreground"
             >
-              {t("settings.appVisibility.selectAll", {
-                defaultValue: "全选",
-              })}
+              {allSelected
+                ? t("settings.appVisibility.deselectAll", {
+                    defaultValue: "取消全选",
+                  })
+                : t("settings.appVisibility.selectAll", {
+                    defaultValue: "全选",
+                  })}
             </button>
           </div>
         }
