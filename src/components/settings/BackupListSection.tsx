@@ -285,7 +285,7 @@ export function BackupListSection({
               }
             }}
           >
-            <Download className="h-3 w-3 mr-1" />
+            <Download className="h-3 w-3" />
             {isCreating
               ? t("settings.backupManager.creating", {
                   defaultValue: "Backing up...",
@@ -393,7 +393,7 @@ export function BackupListSection({
                       disabled={isRestoring || isDeleting}
                       onClick={() => setConfirmFilename(backup.filename)}
                     >
-                      <RotateCcw className="h-3 w-3 mr-1" />
+                      <RotateCcw className="h-3 w-3" />
                       {isRestoring
                         ? t("settings.backupManager.restoring", {
                             defaultValue: "Restoring...",

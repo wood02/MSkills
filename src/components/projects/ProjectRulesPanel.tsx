@@ -327,7 +327,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
                 onClick={() => handleSelectRuleFile(rel)}
                 className="h-8 text-xs font-mono"
               >
-                <FileText className="mr-1.5 h-3.5 w-3.5" />
+                <FileText className="h-3.5 w-3.5" />
                 {rel}
                 {file?.exists ? (
                   <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -357,7 +357,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
                 variant="outline"
                 className="border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
               >
-                <CheckCircle2 className="mr-1 h-3 w-3" />
+                <CheckCircle2 className="h-3 w-3" />
                 {t("projects.rules.agentsRefPresent")}
               </Badge>
             ) : (
@@ -373,7 +373,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
                   disabled={busy || Boolean(claudeMain?.isSymlinkBlocked)}
                   onClick={handleInsertAgentsRefClick}
                 >
-                  <Link2 className="mr-1 h-3 w-3" />
+                  <Link2 className="h-3 w-3" />
                   {t("projects.rules.insertAgentsRef")}
                 </Button>
               </div>
@@ -421,7 +421,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
               }
               onClick={() => void handleApplyPrompt()}
             >
-              <Sparkles className="mr-1 h-3 w-3" />
+              <Sparkles className="h-3 w-3" />
               {t("projects.rules.applyPrompt")}
             </Button>
           </div>
@@ -476,7 +476,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
               disabled={busy || !dirty || activeFile.isSymlinkBlocked}
               onClick={() => void handleSave()}
             >
-              <Save className="mr-1.5 h-3.5 w-3.5" />
+              <Save className="h-3.5 w-3.5" />
               {t("projects.rules.save")}
             </Button>
           </div>
@@ -534,7 +534,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
                           disabled={busy || activeFile.isSymlinkBlocked}
                           onClick={() => setDiffSnapshot(snap)}
                         >
-                          <FileDiff className="mr-1 h-3 w-3" />
+                          <FileDiff className="h-3 w-3" />
                           {t("projects.rules.diffSnapshot")}
                         </Button>
                       )}
@@ -546,7 +546,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
                         disabled={busy || activeFile.isSymlinkBlocked}
                         onClick={() => handleRestoreSnapshotClick(snap)}
                       >
-                        <RotateCcw className="mr-1.5 h-3 w-3" />
+                        <RotateCcw className="h-3 w-3" />
                         {t("projects.rules.restoreSnapshot")}
                       </Button>
                     </div>
@@ -774,7 +774,7 @@ export const ProjectRulesPanel: React.FC<ProjectRulesPanelProps> = ({
                   handleRestoreSnapshotClick(target);
                 }}
               >
-                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                <RotateCcw className="h-3.5 w-3.5" />
                 {t("projects.rules.restoreSnapshot")}
               </Button>
             )}

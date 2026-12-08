@@ -145,7 +145,7 @@ export const ProjectSkillDiffDialog: React.FC<ProjectSkillDiffDialogProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
           {loading ? (
             <div className="flex h-72 items-center justify-center text-sm text-muted-foreground">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
               正在生成差异对比...
             </div>
           ) : diff ? (
@@ -233,7 +233,7 @@ export const ProjectSkillDiffDialog: React.FC<ProjectSkillDiffDialogProps> = ({
                   disabled={resolving || skill.status === "source_missing"}
                   onClick={() => void handleUseGlobal()}
                 >
-                  <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
                   {t("projects.actions.updateFromGlobal")}
                 </Button>
                 <Button
@@ -245,7 +245,7 @@ export const ProjectSkillDiffDialog: React.FC<ProjectSkillDiffDialogProps> = ({
                   onClick={() => void handleUseProject()}
                 >
                   {t("projects.actions.overwriteGlobal")}
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               </>
             )}

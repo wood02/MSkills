@@ -169,7 +169,7 @@ export const RtkDashboard: React.FC<RtkDashboardProps> = ({ onBack }) => {
             title="刷新数据"
           >
             <RefreshCw
-              className={cn("w-3.5 h-3.5 mr-1.5", loading && "animate-spin")}
+              className={cn("w-3.5 h-3.5", loading && "animate-spin")}
             />
             刷新
           </Button>
@@ -231,7 +231,7 @@ export const RtkDashboard: React.FC<RtkDashboardProps> = ({ onBack }) => {
               className="text-xs"
             >
               <RefreshCw
-                className={cn("w-3.5 h-3.5 mr-1.5", loading && "animate-spin")}
+                className={cn("w-3.5 h-3.5", loading && "animate-spin")}
               />
               安装后重新检测
             </Button>

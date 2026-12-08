@@ -303,7 +303,7 @@ function PiInstructionFileCard({
               >
                 {query.isLoading && (
                   <Loader2
-                    className="mr-1 h-3 w-3 animate-spin"
+                    className="h-3 w-3 animate-spin"
                     aria-hidden="true"
                   />
                 )}
