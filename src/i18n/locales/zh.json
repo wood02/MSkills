@@ -2670,6 +2670,16 @@
     "loadFailed": "加载失败",
     "installSuccess": "技能 {{name}} 已安装",
     "installFailed": "安装失败",
+    "batchInstall": {
+      "toggle": "批量安装",
+      "selectedSummary": "已选 {{selected}} / {{total}} 个可安装技能",
+      "selectSkill": "选择技能 {{name}}",
+      "installSelected": "安装所选 ({{count}})",
+      "installing": "正在安装 ({{count}})...",
+      "success": "已成功安装 {{count}} 个技能",
+      "partialSuccess": "已安装 {{succeeded}} 个技能，{{failed}} 个失败",
+      "allFailed": "{{count}} 个技能安装失败"
+    },
     "uninstallSuccess": "技能 {{name}} 已卸载",
     "uninstallPiPreserved": "无法确认该 Pi 副本由 MSkills 管理，已保留：{{path}}",
     "uninstallPiCleanupIncomplete": "Pi 清理未能完成，请手动检查 Pi Skills 目录中是否有残留副本。",

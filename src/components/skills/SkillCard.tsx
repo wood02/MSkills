@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   ExternalLink,
   Download,
@@ -201,6 +202,10 @@ interface SkillCardProps {
   installs?: number;
   ranking?: SkillCardRanking;
   viewOnly?: boolean;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (key: string) => void;
+  batchInstalling?: boolean;
 }
 
 export function SkillCard({
@@ -209,9 +214,17 @@ export function SkillCard({
   installs,
   ranking,
   viewOnly = false,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+  batchInstalling = false,
 }: SkillCardProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
+
+  const canSelect =
+    selectable && !viewOnly && !skill.installed && Boolean(skill.repoOwner);
+  const isInstalling = loading || (batchInstalling && selected);
 
   const handleInstall = async () => {
     setLoading(true);
@@ -220,6 +233,13 @@ export function SkillCard({
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canSelect || batchInstalling) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, [role='checkbox']")) return;
+    onToggleSelect?.(skill.key);
   };
 
   const handleOpenGithub = async () => {
@@ -238,18 +258,35 @@ export function SkillCard({
 
   return (
     <Card
+      onClick={handleCardClick}
       className={cn(
         "glass-card flex h-full flex-col rounded-xl border bg-card shadow-sm transition-colors duration-150 group hover:shadow-md",
-        ranking
-          ? (TOP_CARD_BORDER[ranking.rank] ??
+        canSelect && !batchInstalling && "cursor-pointer",
+        canSelect && selected
+          ? "border-emerald-500/60 bg-emerald-500/[0.03] ring-1 ring-emerald-500/25"
+          : ranking
+            ? (TOP_CARD_BORDER[ranking.rank] ??
               "border-border-default hover:border-sky-500/40")
-          : "border-border-default hover:border-sky-500/40",
+            : "border-border-default hover:border-sky-500/40",
+        selectable && !canSelect && "opacity-65",
       )}
     >
       <CardHeader
         className={cn("px-4 py-3.5", skill.description ? "pb-2" : "pb-3")}
       >
         <div className="flex items-center gap-2.5">
+          {canSelect && (
+            <Checkbox
+              checked={selected}
+              disabled={batchInstalling}
+              aria-label={t("skills.batchInstall.selectSkill", {
+                name: skill.name,
+              })}
+              onCheckedChange={() => onToggleSelect?.(skill.key)}
+              onClick={(e) => e.stopPropagation()}
+              className="shrink-0"
+            />
+          )}
           {ranking && <RankMedal rank={ranking.rank} />}
           <RepoAvatar
             owner={skill.repoOwner}
@@ -333,7 +370,7 @@ export function SkillCard({
             disabled={loading}
             className="h-7 -ml-2 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
-            <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+            <ExternalLink className="h-3.5 w-3.5" />
             {t("skills.view")}
           </Button>
         ) : (
@@ -366,15 +403,15 @@ export function SkillCard({
             variant="outline"
             size="sm"
             onClick={handleInstall}
-            disabled={loading || !skill.repoOwner}
+            disabled={isInstalling || batchInstalling || !skill.repoOwner}
             className="ml-auto h-7 rounded-[7px] border-emerald-500/35 bg-emerald-500/10 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
           >
-            {loading ? (
-              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+            {isInstalling ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Download className="mr-1.5 h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5" />
             )}
-            {loading ? t("skills.installing") : t("skills.install")}
+            {isInstalling ? t("skills.installing") : t("skills.install")}
           </Button>
         )}
       </CardFooter>

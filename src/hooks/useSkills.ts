@@ -9,6 +9,8 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   skillsApi,
+  type BatchInstallFailure,
+  type BatchInstallResult,
   type SkillBackupEntry,
   type DiscoverableSkill,
   type ImportSkillSelection,
@@ -181,6 +183,36 @@ export function useInstallSkill() {
     },
     // The backend can persist the installation before live-config sync fails.
     // Always refresh the authoritative list, including rejected mutations.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+        queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
+      ]),
+  });
+}
+
+/**
+ * 批量安装 Skills
+ * 按仓库分组复用下载归档，成功后合并缓存并刷新权威列表
+ */
+export function useInstallSkillsBatch() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      skills,
+      currentApp,
+    }: {
+      skills: DiscoverableSkill[];
+      currentApp: AppId;
+    }) => skillsApi.installBatch(skills, currentApp),
+    onSuccess: (result) => {
+      if (result.installed.length > 0) {
+        queryClient.setQueryData<InstalledSkill[]>(
+          ["skills", "installed"],
+          (oldData) => mergeImportedSkills(oldData, result.installed),
+        );
+      }
+    },
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
@@ -641,6 +673,8 @@ export function useBestSkillsRanking(
 // ========== 辅助类型 ==========
 
 export type {
+  BatchInstallFailure,
+  BatchInstallResult,
   InstalledSkill,
   DiscoverableSkill,
   ImportSkillSelection,

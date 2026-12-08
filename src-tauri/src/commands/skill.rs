@@ -6,10 +6,10 @@
 
 use crate::app_config::{AppType, InstalledSkill, UnmanagedSkill};
 use crate::services::skill::{
-    DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillBackupEntry, SkillDocument,
-    SkillDocumentSaveResult, SkillFileEntry, SkillRepo, SkillService, SkillStorageLocation,
-    SkillUninstallResult, SkillUpdateInfo, SkillsShLeaderboardResult, SkillsShLeaderboardView,
-    SkillsShSearchResult,
+    BatchInstallResult, DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillBackupEntry,
+    SkillDocument, SkillDocumentSaveResult, SkillFileEntry, SkillRepo, SkillService,
+    SkillStorageLocation, SkillUninstallResult, SkillUpdateInfo, SkillsShLeaderboardResult,
+    SkillsShLeaderboardView, SkillsShSearchResult,
 };
 use crate::store::AppState;
 use std::str::FromStr;
@@ -158,6 +158,23 @@ pub async fn install_skill_unified(
     service
         .0
         .install(&app_state.db, &skill, &app_type)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 批量安装 Skills（按仓库分组复用下载归档）
+#[tauri::command]
+pub async fn install_skills_batch(
+    skills: Vec<DiscoverableSkill>,
+    current_app: String,
+    service: State<'_, SkillServiceState>,
+    app_state: State<'_, AppState>,
+) -> Result<BatchInstallResult, String> {
+    let app_type = parse_app_type(&current_app)?;
+
+    service
+        .0
+        .install_batch(&app_state.db, &skills, &app_type)
         .await
         .map_err(|e| e.to_string())
 }
