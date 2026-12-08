@@ -704,6 +704,10 @@
     "appVisibility": {
       "title": "主页面显示",
       "description": "选择在主页面显示的应用",
+      "selectedCount": "已选 {{selected}} / {{total}}",
+      "selectAll": "全选",
+      "deselectAll": "取消全选",
+      "undo": "撤回",
       "claudeDesc": "Anthropic Claude Code CLI",
       "codexDesc": "OpenAI Codex CLI",
       "geminiDesc": "Google Gemini CLI",
@@ -856,7 +860,7 @@
     "github": "GitHub",
     "starPrompt": "如果 MSkills 帮到了你，请在 GitHub 点个 Star，这对我们意义重大",
     "manualInstallCommands": "手动安装命令",
-    "oneClickInstallHint": "安装或升级 Claude Code / Codex / Gemini CLI / OpenCode / OpenClaw / Hermes / Pi",
+    "oneClickInstallHint": "安装或升级 Claude Code / Codex / Gemini CLI / Antigravity CLI / OpenCode / OpenClaw / Hermes / Pi",
     "localEnvCheck": "本地环境检查",
     "updateAllTools": "全部升级（{{count}}）",
     "currentVersion": "当前版本",
@@ -936,6 +940,10 @@
       "enabledToast": "已开启双向同步：两边勾选状态已对齐",
       "disabledToast": "已关闭双向同步：主列表与技能路由将独立维护",
       "failedToast": "切换双向同步失败: {{detail}}"
+    },
+    "skillFlatModeTreeView": {
+      "title": "平铺模式支持查看目录树",
+      "description": "开启后，切换到「平铺」模式时仍固定保留目录树展开/收起按钮与右侧磁盘目录树预览；关闭则仅在「路由 / 混合」模式下显示"
     },
     "mcp": {
       "autoProbeRemote": {
@@ -2977,7 +2985,9 @@
       "previewAction": "查看 / 编辑文档",
       "resizeTree": "拖拽调节目录树宽度",
       "foldedCountTitle": "已折叠 {{folded}} / {{total}} 个 Skill",
+      "flatCountTitle": "已平铺 {{flat}} / {{total}} 个 Skill",
       "residentSavedBadge": "常驻 ~{{foldTokens}} tok · 省 {{savedPct}}%",
+      "flatResidentBadge": "常驻 ~{{flatTokens}} tok",
       "ratioOfFlat": "当前占平铺 {{pct}}%",
       "flatBaseline": "平铺基准 ~{{flatTokens}} tok",
       "copyPath": "复制",

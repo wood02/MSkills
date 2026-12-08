@@ -496,7 +496,18 @@ impl SkillRouterFoldService {
 
         let mut flat_skills: Vec<&InstalledSkill> = Vec::new();
         let mut folded_skills: Vec<&InstalledSkill> = Vec::new();
-        if app_supports_fold(app) {
+        if delivery_mode == SkillDeliveryMode::Main {
+            for skill in skills.values() {
+                if !skill.apps.is_enabled_for(app)
+                    || SkillService::require_valid_directory(&skill.directory).is_err()
+                    || skill.directory.eq_ignore_ascii_case(ROUTER_SKILL_DIR)
+                    || !ssot_dir.join(&skill.directory).join("SKILL.md").is_file()
+                {
+                    continue;
+                }
+                flat_skills.push(skill);
+            }
+        } else if app_supports_fold(app) {
             for skill in skills.values() {
                 let enabled = fold_map
                     .get(&skill.id)
@@ -548,7 +559,14 @@ impl SkillRouterFoldService {
         let estimated_hybrid_tokens = flat_count * 160 + estimated_fold_tokens;
 
         let (missing_router_entry, missing_flat_directories, missing_folded_directories) =
-            if delivery_mode.is_router_managed() && app_supports_fold(app) {
+            if delivery_mode == SkillDeliveryMode::Main {
+                let missing_flat: Vec<String> = flat_directories
+                    .iter()
+                    .filter(|dir| !app_dir.join(dir).join("SKILL.md").is_file())
+                    .cloned()
+                    .collect();
+                (false, missing_flat, Vec::new())
+            } else if delivery_mode.is_router_managed() && app_supports_fold(app) {
                 let missing_entry = folded_count > 0 && !router_dir.join("SKILL.md").is_file();
                 let missing_flat: Vec<String> = flat_directories
                     .iter()

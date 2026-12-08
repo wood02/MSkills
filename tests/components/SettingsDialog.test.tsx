@@ -587,10 +587,10 @@ describe("SettingsPage Component", () => {
       },
     });
     renderSettingsPage();
-    const disabledBtns = screen.getAllByRole("button", {
-      name: "settings.appVisibility.selectAll",
+    const deselectAllBtn = screen.getByRole("button", {
+      name: "settings.appVisibility.deselectAll",
     });
-    expect(disabledBtns.at(-1)).toBeDisabled();
+    expect(deselectAllBtn).not.toBeDisabled();
   });
 
   it("prompts confirmation and passes migrate flag when appConfigDir changed", async () => {

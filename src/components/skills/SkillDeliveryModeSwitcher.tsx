@@ -114,7 +114,6 @@ export const SkillDeliveryModeSwitcher: React.FC<
 
   const handleSelect = (mode: SkillDeliveryMode) => {
     clearTimers();
-    setOpen(false);
     setHoveredMode(null);
     if (mode !== currentMode) {
       onSelectMode(mode);

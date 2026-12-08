@@ -123,8 +123,16 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 8] = [
-    "claude", "codex", "gemini", "grok", "opencode", "openclaw", "hermes", "pi",
+const VALID_TOOLS: [&str; 9] = [
+    "claude",
+    "codex",
+    "gemini",
+    "antigravity",
+    "grok",
+    "opencode",
+    "openclaw",
+    "hermes",
+    "pi",
 ];
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -436,11 +444,19 @@ fn build_tool_lifecycle_command(
     }))
 }
 
+fn tool_binary_name(tool: &str) -> &str {
+    match tool {
+        "antigravity" => "agy",
+        _ => tool,
+    }
+}
+
 fn tool_display_name(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude Code",
         "codex" => "Codex",
         "gemini" => "Gemini CLI",
+        "antigravity" => "Antigravity CLI",
         "grok" => "Grok Build",
         "opencode" => "OpenCode",
         "openclaw" => "OpenClaw",
@@ -457,6 +473,10 @@ fn tool_display_name(tool: &str) -> &'static str {
 /// 先下载到 mktemp 文件再交给 bash,能让 curl 失败稳定变成整条命令失败。
 const CLAUDE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://claude.ai/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const ANTIGRAVITY_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const ANTIGRAVITY_UPDATE_UNIX: &str =
+    "agy update || bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const OPENCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const GROK_INSTALL_UNIX: &str =
@@ -472,6 +492,9 @@ const HERMES_UPDATE_UNIX: &str =
     "hermes update || bash -c 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
 #[cfg(target_os = "windows")]
+const ANTIGRAVITY_INSTALL_WINDOWS_SCRIPT: &str =
+    "irm https://antigravity.google/cli/install.ps1 | iex";
+#[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
 #[cfg(target_os = "windows")]
@@ -486,6 +509,19 @@ fn powershell_encoded_command(script: &str) -> String {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     STANDARD.encode(bytes)
+}
+
+#[cfg(target_os = "windows")]
+fn antigravity_install_windows_command() -> String {
+    format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(ANTIGRAVITY_INSTALL_WINDOWS_SCRIPT)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn antigravity_update_windows_command() -> String {
+    format!("agy update || {}", antigravity_install_windows_command())
 }
 
 #[cfg(target_os = "windows")]
@@ -533,7 +569,7 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
 
 fn official_update_args(tool: &str) -> Option<&'static str> {
     match tool {
-        "claude" | "codex" | "grok" | "hermes" => Some("update"),
+        "claude" | "codex" | "antigravity" | "grok" | "hermes" => Some("update"),
         "openclaw" => Some("update --yes"),
         "opencode" => Some("upgrade"),
         _ => None,
@@ -541,7 +577,8 @@ fn official_update_args(tool: &str) -> Option<&'static str> {
 }
 
 fn bare_official_update_command(tool: &str) -> Option<String> {
-    official_update_args(tool).map(|args| format!("{tool} {args}"))
+    let bin = tool_binary_name(tool);
+    official_update_args(tool).map(|args| format!("{bin} {args}"))
 }
 
 fn chain_update_commands(
@@ -577,6 +614,30 @@ fn tool_action_shell_command_for_shell(
             npm_install_command_for(tool)?.to_string(),
             shell,
         ));
+    }
+
+    if tool == "antigravity" {
+        return Some(
+            match (action, shell) {
+                (ToolLifecycleAction::Install, LifecycleCommandShell::Posix) => {
+                    ANTIGRAVITY_INSTALL_UNIX
+                }
+                (ToolLifecycleAction::Update, LifecycleCommandShell::Posix) => {
+                    ANTIGRAVITY_UPDATE_UNIX
+                }
+                #[cfg(target_os = "windows")]
+                (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => {
+                    return Some(antigravity_install_windows_command());
+                }
+                #[cfg(target_os = "windows")]
+                (ToolLifecycleAction::Update, LifecycleCommandShell::WindowsBatch) => {
+                    return Some(antigravity_update_windows_command());
+                }
+                #[cfg(not(target_os = "windows"))]
+                (_, LifecycleCommandShell::WindowsBatch) => return None,
+            }
+            .to_string(),
+        );
     }
 
     if tool == "hermes" {
@@ -822,6 +883,7 @@ async fn get_single_tool_version_impl(
         }
         "codex" => fetch_npm_latest_for_tool(&client, "@openai/codex", tool, local).await,
         "gemini" => fetch_npm_latest_for_tool(&client, "@google/gemini-cli", tool, local).await,
+        "antigravity" => fetch_antigravity_latest_version(&client).await,
         "grok" => fetch_npm_latest_for_tool(&client, "@xai-official/grok", tool, local).await,
         "opencode" => {
             if let Some(version) =
@@ -1061,6 +1123,34 @@ fn drop_latest_behind_local(latest: Option<String>, local_version: Option<&str>)
     (!local_leads).then_some(latest)
 }
 
+/// Antigravity CLI (`agy`) 的「最新版本」：从官方 auto-updater manifest 获取。
+async fn fetch_antigravity_latest_version(client: &reqwest::Client) -> Option<String> {
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin_arm64",
+        ("macos", "x86_64") => "darwin_amd64",
+        ("linux", "aarch64") => "linux_arm64",
+        ("linux", "x86_64") => "linux_amd64",
+        ("windows", "aarch64") => "windows_arm64",
+        ("windows", "x86_64") => "windows_amd64",
+        _ => return None,
+    };
+    let url = format!(
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json"
+    );
+    let resp = client
+        .get(&url)
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    let json = resp.json::<serde_json::Value>().await.ok()?;
+    json.get("version")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
 /// Hermes 的「最新版本」：GitHub Releases 为主，PyPI 兜底。
 ///
 /// mskills 安装/升级 Hermes 走的是官方 install.sh（`git clone` main 分支）与
@@ -1111,7 +1201,8 @@ const VERSION_PROBE_SENTINEL: &str = "__MSKILLS_VERSION__";
 /// 不含单引号，可以直接嵌进外层 `'...'`。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn version_probe_payload(tool: &str) -> String {
-    format!("echo {VERSION_PROBE_SENTINEL}; {tool} --version")
+    let bin = tool_binary_name(tool);
+    format!("echo {VERSION_PROBE_SENTINEL}; {bin} --version")
 }
 
 /// 取哨兵**最后一次**出现之后的输出。
@@ -1171,7 +1262,7 @@ fn try_get_version(tool: &str) -> ShellProbe {
         let flag = default_flag_for_shell(&shell);
         Command::new(shell)
             .arg(flag)
-            .arg(format!("{tool} --version"))
+            .arg(format!("{} --version", tool_binary_name(tool)))
             .output()
     };
 
@@ -1579,12 +1670,13 @@ fn grok_extra_search_paths(
 }
 
 fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
+    let bin = tool_binary_name(tool);
     #[cfg(target_os = "windows")]
     {
-        let extensionless = dir.join(tool);
+        let extensionless = dir.join(bin);
         let mut candidates = vec![
-            dir.join(format!("{tool}.cmd")),
-            dir.join(format!("{tool}.exe")),
+            dir.join(format!("{bin}.cmd")),
+            dir.join(format!("{bin}.exe")),
         ];
         if windows_runnable_sibling_for_extensionless_tool(&extensionless).is_none() {
             candidates.push(extensionless);
@@ -1594,7 +1686,7 @@ fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf>
 
     #[cfg(not(target_os = "windows"))]
     {
-        vec![dir.join(tool)]
+        vec![dir.join(bin)]
     }
 }
 
@@ -1841,6 +1933,9 @@ fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                     &mut search_paths,
                     local_data.join("Programs").join("claude"),
                 );
+            }
+            if tool == "antigravity" {
+                push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
         }
         if let Some(appdata) = dirs::data_dir() {
@@ -2282,9 +2377,10 @@ fn resolve_path_default(
         .filter(|s| is_valid_shell(s))
         .unwrap_or_else(|| "sh".to_string());
     let flag = default_flag_for_shell(&shell);
+    let bin = tool_binary_name(tool);
     let mut cmd = Command::new(shell);
     cmd.arg(flag)
-        .arg(format!("command -v {tool}"))
+        .arg(format!("command -v {bin}"))
         // 改 spawn 后 stdin 不再像 output() 那样默认置 null，须显式关闭：
         // 继承来的 stdin 可能是终端/管道，交互式 rc 里的读操作会永久阻塞。
         .stdin(Stdio::null())
@@ -2327,7 +2423,7 @@ fn windows_path_lookup_command(
         // `$PATH:pattern` is where.exe's documented environment-variable
         // search form. Unlike a bare pattern, it does not search the current
         // directory before PATH.
-        .arg(format!("$PATH:{tool}"))
+        .arg(format!("$PATH:{}", tool_binary_name(tool)))
         .env("PATH", effective_path)
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::piped())
@@ -2931,7 +3027,7 @@ fn package_manager_anchored_command_from_paths(
 fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) -> Option<String> {
     let real_lower = real_target.to_ascii_lowercase();
 
-    if tool == "hermes" {
+    if tool == "hermes" || tool == "antigravity" {
         return anchored_official_update_command(tool, bin_path);
     }
     if tool == "claude"
@@ -3018,7 +3114,7 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
 /// 才返 None 让上游兜回静态命令、`anchored=false`。
 #[cfg(target_os = "windows")]
 fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) -> Option<String> {
-    if tool == "hermes" {
+    if tool == "hermes" || tool == "antigravity" {
         return anchored_official_update_command(tool, bin_path);
     }
     if tool == "grok" && is_grok_native_install(bin_path, real_target) {
@@ -3289,6 +3385,7 @@ fn installer_with_npm_fallback(installer: &str, tool: &str) -> String {
 fn posix_install_command_for(tool: &str) -> String {
     match tool {
         "claude" => installer_with_npm_fallback(CLAUDE_INSTALL_UNIX, tool),
+        "antigravity" => ANTIGRAVITY_INSTALL_UNIX.to_string(),
         // Grok 的 npm fallback **会切换用户的分发模式**（该包 postinstall 把
         // `~/.grok/config.toml` 的 `[cli] installer` 写成 `npm`，此后 `grok update` 一律走
         // npm、隐式依赖 node）。仍然保留它：官方 installer 不可达（防火墙 / x.ai 被拦）时
@@ -3405,6 +3502,7 @@ fn wsl_distro_for_tool(tool: &str) -> Option<String> {
         "claude" => crate::settings::get_claude_override_dir(),
         "codex" => crate::settings::get_codex_override_dir(),
         "gemini" => crate::settings::get_gemini_override_dir(),
+        "antigravity" => crate::settings::get_antigravity_override_dir(),
         "grok" => crate::settings::get_grok_override_dir(),
         "opencode" => crate::settings::get_opencode_override_dir(),
         "openclaw" => crate::settings::get_openclaw_override_dir(),
@@ -4339,6 +4437,48 @@ mod tests {
         // The verified distribution exposes `pi --version`, but no updater
         // contract is assumed; upgrades stay on the package-manager path.
         assert_eq!(official_update_args("pi"), None);
+    }
+
+    #[test]
+    fn antigravity_lifecycle_metadata_and_binary_mapping() {
+        let requested = vec!["unsupported".to_string(), "antigravity".to_string()];
+        assert_eq!(normalize_requested_tools(&requested), vec!["antigravity"]);
+        assert_eq!(tool_display_name("antigravity"), "Antigravity CLI");
+        assert_eq!(tool_binary_name("antigravity"), "agy");
+        assert_eq!(npm_package_for("antigravity"), None);
+        assert_eq!(official_update_args("antigravity"), Some("update"));
+        assert_eq!(
+            bare_official_update_command("antigravity").as_deref(),
+            Some("agy update")
+        );
+        assert_eq!(
+            version_probe_payload("antigravity"),
+            "echo __MSKILLS_VERSION__; agy --version"
+        );
+        let dir = Path::new("/tmp/bin");
+        let candidates = tool_executable_candidates("antigravity", dir);
+        assert!(candidates
+            .iter()
+            .any(|p| p.file_name().and_then(|n| n.to_str())
+                == Some(if cfg!(windows) { "agy.exe" } else { "agy" })));
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(install_command_for("antigravity"), ANTIGRAVITY_INSTALL_UNIX);
+            assert_eq!(
+                static_fallback_command("antigravity"),
+                ANTIGRAVITY_UPDATE_UNIX
+            );
+            assert_eq!(
+                anchored_command_from_paths(
+                    "antigravity",
+                    "/Users/u/.local/bin/agy",
+                    "/Users/u/.local/bin/agy",
+                )
+                .as_deref(),
+                Some("/Users/u/.local/bin/agy update")
+            );
+        }
     }
 
     #[test]

@@ -82,6 +82,7 @@ import {
   useToggleSkillRouterFoldAppMutation,
   useToggleSkillRouterHybridPinMutation,
 } from "@/lib/query/skillRoutes";
+import { useSettingsQuery } from "@/lib/query";
 import type { SkillApps } from "@/lib/api/skills";
 import { SkillRouterTreeSidebar } from "./SkillRouterTreeSidebar";
 
@@ -319,7 +320,12 @@ const UnifiedSkillsPanel = React.forwardRef<
     () => new Set(routerState?.hybridPinnedSkillIds ?? []),
     [routerState?.hybridPinnedSkillIds],
   );
+  const { data: appSettings } = useSettingsQuery();
   const [treeCollapsed, setTreeCollapsed] = useState(false);
+  const canShowTree =
+    !isLocalShare &&
+    (routingMode || Boolean(appSettings?.skillFlatModeTreeView));
+  const treeOpen = canShowTree && !treeCollapsed;
   const toggleFoldMutation = useToggleSkillRouterFoldAppMutation();
   const toggleHybridPinMutation = useToggleSkillRouterHybridPinMutation();
   const bulkToggleFoldMutation = useBulkToggleSkillRouterFoldAppMutation();
@@ -1695,7 +1701,7 @@ const UnifiedSkillsPanel = React.forwardRef<
         <div className="flex flex-1 min-w-0 min-h-0 flex-col">
           <SkillsFilterToolbar
             trailingSlot={
-              routingMode && treeCollapsed ? (
+              canShowTree && treeCollapsed ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -1903,8 +1909,8 @@ const UnifiedSkillsPanel = React.forwardRef<
                             : usage.data?.status)
                         }
                         usageMode={usageMode}
-                        showUsageBars={!(routingMode && !treeCollapsed)}
-                        showInlineActions={!(routingMode && !treeCollapsed)}
+                        showUsageBars={!treeOpen}
+                        showInlineActions={!treeOpen}
                         hybridMode={hybridMode}
                         isHybridPinned={pinnedSkillIdSet.has(skill.id)}
                         onToggleHybridPin={(pinned) =>
@@ -1960,7 +1966,7 @@ const UnifiedSkillsPanel = React.forwardRef<
           </ScrollArea>
         </div>
 
-        {routingMode && !treeCollapsed && (
+        {treeOpen && (
           <SkillRouterTreeSidebar
             installedSkills={rawSkills ?? []}
             routerState={routerState}

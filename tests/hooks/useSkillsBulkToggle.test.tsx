@@ -71,7 +71,7 @@ describe("Skills management mutation hooks", () => {
     });
 
     await waitFor(() => expect(toggleAppMock).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(3));
     expect(result.current.isPending).toBe(true);
 
     releaseInvalidation?.();
@@ -83,6 +83,9 @@ describe("Skills management mutation hooks", () => {
       queryKey: ["skills", "installed"],
     });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["skillGroups"] });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["skillRoutes", "foldPreview"],
+    });
     await waitFor(() => expect(result.current.isPending).toBe(false));
   });
 
@@ -111,7 +114,7 @@ describe("Skills management mutation hooks", () => {
       });
     });
 
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(3));
     expect(result.current.isPending).toBe(true);
 
     releaseInvalidation?.();

@@ -129,12 +129,22 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
 
   const foldAppsBySkillId = routerState?.foldApps ?? {};
 
+  const isMainMode =
+    !routerState?.deliveryMode || routerState.deliveryMode === "main";
+  const isHybridMode = routerState?.deliveryMode === "hybrid";
+
+  useEffect(() => {
+    if (isMainMode && previewTab === "md") {
+      setPreviewTab("tree");
+    }
+  }, [isMainMode, previewTab]);
+
   const foldCountByApp = useMemo(() => {
     const counts = Object.fromEntries(
       supportedFoldAppIds.map((app) => [app, 0]),
     ) as Record<AppId, number>;
     for (const skill of installedSkills) {
-      const apps = foldAppsBySkillId[skill.id];
+      const apps = isMainMode ? skill.apps : foldAppsBySkillId[skill.id];
       if (!apps) continue;
       for (const app of supportedFoldAppIds) {
         if (apps[app]) {
@@ -143,38 +153,47 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
       }
     }
     return counts;
-  }, [installedSkills, foldAppsBySkillId, supportedFoldAppIds]);
+  }, [installedSkills, foldAppsBySkillId, supportedFoldAppIds, isMainMode]);
 
-  const isHybridMode = routerState?.deliveryMode === "hybrid";
   const totalSkillsCount = installedSkills.length;
-  const flatDirs = isHybridMode ? (previewData?.flatDirectories ?? []) : [];
-  const flatCount = isHybridMode
-    ? (previewData?.flatCount ?? flatDirs.length)
+  const showFlatDirs = isMainMode || isHybridMode;
+  const flatDirs = showFlatDirs ? (previewData?.flatDirectories ?? []) : [];
+  const flatCount = showFlatDirs
+    ? (previewData?.flatCount ??
+      (isMainMode
+        ? (foldCountByApp[previewApp] ?? flatDirs.length)
+        : flatDirs.length))
     : 0;
-  const foldedCount =
-    previewData?.foldedCount ?? foldCountByApp[previewApp] ?? 0;
+  const foldedCount = isMainMode
+    ? 0
+    : (previewData?.foldedCount ?? foldCountByApp[previewApp] ?? 0);
   const totalEnabledCount = flatCount + foldedCount;
   const flatTokens =
     previewData?.estimatedFlatTokens ?? totalEnabledCount * 160;
-  const foldTokens =
-    previewData?.estimatedFoldTokens ??
-    (foldedCount === 0 ? 0 : 90 + foldedCount * 22);
-  const residentTokens = isHybridMode
-    ? (previewData?.estimatedHybridTokens ?? flatCount * 160 + foldTokens)
-    : foldTokens;
+  const foldTokens = isMainMode
+    ? 0
+    : (previewData?.estimatedFoldTokens ??
+      (foldedCount === 0 ? 0 : 90 + foldedCount * 22));
+  const residentTokens = isMainMode
+    ? flatTokens
+    : isHybridMode
+      ? (previewData?.estimatedHybridTokens ?? flatCount * 160 + foldTokens)
+      : foldTokens;
   const savedPct =
-    totalEnabledCount > 1 && flatTokens > 0
+    !isMainMode && totalEnabledCount > 1 && flatTokens > 0
       ? Math.max(0, Math.round((1 - residentTokens / flatTokens) * 100))
       : 0;
   const flatPartPct =
-    isHybridMode && flatCount > 0 && flatTokens > 0
-      ? Math.min(
-          100,
-          Math.max(4, Math.round(((flatCount * 160) / flatTokens) * 100)),
-        )
+    showFlatDirs && flatCount > 0 && flatTokens > 0
+      ? isMainMode
+        ? 100
+        : Math.min(
+            100,
+            Math.max(4, Math.round(((flatCount * 160) / flatTokens) * 100)),
+          )
       : 0;
   const foldPartPct =
-    foldedCount > 0 && flatTokens > 0
+    !isMainMode && foldedCount > 0 && flatTokens > 0
       ? Math.min(
           100 - flatPartPct,
           Math.max(4, Math.round((foldTokens / flatTokens) * 100)),
@@ -182,9 +201,25 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
       : 0;
   const totalRatioPct = Math.min(100, flatPartPct + foldPartPct);
   const routerDirFullPath =
-    isHybridMode && foldedCount === 0
+    isMainMode || (isHybridMode && foldedCount === 0)
       ? (previewData?.appSkillsDir ?? `~/.${previewApp}/skills`)
       : (previewData?.routerDir ?? `~/.${previewApp}/skills/mskills-router`);
+  const countSummaryText = isMainMode
+    ? t("skills.routing.flatCountTitle", {
+        flat: flatCount,
+        total: totalSkillsCount,
+      })
+    : isHybridMode
+      ? t("skills.routing.hybridCountTitle", {
+          enabled: totalEnabledCount,
+          flat: flatCount,
+          folded: foldedCount,
+          total: totalSkillsCount,
+        })
+      : t("skills.routing.foldedCountTitle", {
+          folded: foldedCount,
+          total: totalSkillsCount,
+        });
   const displayRouterDir = routerDirFullPath.replace(
     /^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/,
     "~",
@@ -248,7 +283,7 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
     }
     const missingSuffix = `  [${t("skills.routing.treeMissingTag")}]`;
     const lines: string[] = [];
-    if (isHybridMode && flatDirs.length > 0) {
+    if (showFlatDirs && flatDirs.length > 0) {
       flatDirs.forEach((dir, idx) => {
         const isLast = idx === flatDirs.length - 1 && dirs.length === 0;
         const branch = isLast ? "└─" : "├─";
@@ -259,8 +294,8 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
       });
     }
     if (dirs.length > 0) {
-      const prefix = isHybridMode && flatDirs.length > 0 ? "└─ " : "";
-      const indent = isHybridMode && flatDirs.length > 0 ? "   " : "";
+      const prefix = showFlatDirs && flatDirs.length > 0 ? "└─ " : "";
+      const indent = showFlatDirs && flatDirs.length > 0 ? "   " : "";
       const entryMiss = missingRouterEntry ? missingSuffix : "";
       lines.push(
         `${prefix}mskills-router/  ← ${t("skills.routing.treeSingleEntry")}`,
@@ -278,7 +313,7 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
     return lines.join("\n");
   }, [
     previewData,
-    isHybridMode,
+    showFlatDirs,
     flatDirs,
     foldTokens,
     missingFlatSet,
@@ -361,18 +396,20 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
             >
               {t("skills.routing.tabDiskTree")}
             </button>
-            <button
-              type="button"
-              onClick={() => setPreviewTab("md")}
-              className={cn(
-                "pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap",
-                previewTab === "md"
-                  ? "border-foreground text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
-              )}
-            >
-              mskills-router/SKILL.md
-            </button>
+            {!isMainMode && (
+              <button
+                type="button"
+                onClick={() => setPreviewTab("md")}
+                className={cn(
+                  "pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap",
+                  previewTab === "md"
+                    ? "border-foreground text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                mskills-router/SKILL.md
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1 pb-1.5 shrink-0">
@@ -426,7 +463,7 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
                 </SelectContent>
               </Select>
             )}
-            {!routerState?.bidirectionalSync && (
+            {!isMainMode && !routerState?.bidirectionalSync && (
               <Button
                 type="button"
                 variant="ghost"
@@ -464,24 +501,25 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
             <div className="rounded-xl border border-border-default bg-background px-2.5 pt-2 pb-1.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] font-semibold text-foreground tabular-nums truncate">
-                  {isHybridMode
-                    ? t("skills.routing.hybridCountTitle", {
-                        enabled: totalEnabledCount,
-                        flat: flatCount,
-                        folded: foldedCount,
-                        total: totalSkillsCount,
-                      })
-                    : t("skills.routing.foldedCountTitle", {
-                        folded: foldedCount,
-                        total: totalSkillsCount,
-                      })}
+                  {countSummaryText}
                 </span>
                 {totalEnabledCount > 0 ? (
-                  <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap shrink-0">
-                    {t("skills.routing.residentSavedBadge", {
-                      foldTokens: residentTokens,
-                      savedPct,
-                    })}
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-semibold tabular-nums whitespace-nowrap shrink-0",
+                      isMainMode
+                        ? "border-border bg-muted/60 text-foreground"
+                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                    )}
+                  >
+                    {isMainMode
+                      ? t("skills.routing.flatResidentBadge", {
+                          flatTokens: residentTokens,
+                        })
+                      : t("skills.routing.residentSavedBadge", {
+                          foldTokens: residentTokens,
+                          savedPct,
+                        })}
                   </span>
                 ) : (
                   <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground whitespace-nowrap shrink-0">
@@ -653,11 +691,7 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
                     · {t("skills.routing.overviewTitle")}
                   </DialogTitle>
                   <DialogDescription className="text-[11px] font-mono text-muted-foreground truncate mt-0.5">
-                    {displayRouterDir} ·{" "}
-                    {t("skills.routing.foldedCountTitle", {
-                      folded: foldedCount,
-                      total: totalSkillsCount,
-                    })}
+                    {displayRouterDir} · {countSummaryText}
                   </DialogDescription>
                 </div>
               </div>
@@ -727,18 +761,20 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
               >
                 {t("skills.routing.tabDiskTree")}
               </button>
-              <button
-                type="button"
-                onClick={() => setPreviewTab("md")}
-                className={cn(
-                  "pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap",
-                  previewTab === "md"
-                    ? "border-foreground text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-              >
-                mskills-router/SKILL.md
-              </button>
+              {!isMainMode && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewTab("md")}
+                  className={cn(
+                    "pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap",
+                    previewTab === "md"
+                      ? "border-foreground text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  mskills-router/SKILL.md
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1 pb-2 flex-wrap">

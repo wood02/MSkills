@@ -321,6 +321,9 @@ export function useToggleSkillApp() {
       const invalidations = [
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skillGroups"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["skillRoutes", "foldPreview"],
+        }),
       ];
       if (routerState?.bidirectionalSync) {
         invalidations.push(
@@ -356,6 +359,9 @@ export function useBulkToggleSkillApp() {
       const invalidations = [
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skillGroups"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["skillRoutes", "foldPreview"],
+        }),
       ];
       if (routerState?.bidirectionalSync) {
         invalidations.push(
