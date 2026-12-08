@@ -865,7 +865,7 @@ function AppContent() {
                       onClick={() => promptPanelRef.current?.openAdd()}
                       className="hover:bg-black/5 disabled:opacity-100 dark:hover:bg-white/5"
                     >
-                      <Plus className="w-4 h-4 mr-2" />
+                      <Plus className="w-4 h-4" />
                       {t(
                         promptPrimaryAction === "template"
                           ? "pi.prompts.newTemplate"
@@ -954,7 +954,7 @@ function AppContent() {
                             unifiedSkillsPanelRef.current?.openCreate()
                           }
                         >
-                          <Plus className="w-4 h-4 mr-2" />
+                          <Plus className="w-4 h-4" />
                           {t("skills.create.button")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
@@ -962,7 +962,7 @@ function AppContent() {
                             unifiedSkillsPanelRef.current?.openInstallFromZip()
                           }
                         >
-                          <FolderArchive className="w-4 h-4 mr-2" />
+                          <FolderArchive className="w-4 h-4" />
                           {t("skills.installFromZip.button")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
@@ -970,7 +970,7 @@ function AppContent() {
                             unifiedSkillsPanelRef.current?.openImport()
                           }
                         >
-                          <Download className="w-4 h-4 mr-2" />
+                          <Download className="w-4 h-4" />
                           {t("skills.import")}
                           {hasUnmanagedSkills && (
                             <span
@@ -985,7 +985,7 @@ function AppContent() {
                             unifiedSkillsPanelRef.current?.openRestoreFromBackup()
                           }
                         >
-                          <History className="w-4 h-4 mr-2" />
+                          <History className="w-4 h-4" />
                           {t("skills.restoreFromBackup.button")}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
@@ -1050,7 +1050,7 @@ function AppContent() {
                           onClick={() => execute(skillsPageRef.current)}
                           className="hover:bg-black/5 dark:hover:bg-white/5"
                         >
-                          <Icon className="w-4 h-4 mr-2" />
+                          <Icon className="w-4 h-4" />
                           {t(labelKey)}
                         </Button>
                       ),

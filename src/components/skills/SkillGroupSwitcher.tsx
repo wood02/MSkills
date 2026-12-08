@@ -161,7 +161,7 @@ export function SkillGroupSwitcher({
                     setIsCreateOpen(true);
                   }}
                 >
-                  <Plus className="mr-2 h-4 w-4 shrink-0" />
+                  <Plus className="h-4 w-4 shrink-0" />
                   {t("skills.group.create")}
                 </CommandItem>
                 {groups.length > 0 && (
@@ -174,7 +174,7 @@ export function SkillGroupSwitcher({
                       setIsManageOpen(true);
                     }}
                   >
-                    <Settings2 className="mr-2 h-4 w-4 shrink-0" />
+                    <Settings2 className="h-4 w-4 shrink-0" />
                     {t("skills.group.manage")}
                   </CommandItem>
                 )}

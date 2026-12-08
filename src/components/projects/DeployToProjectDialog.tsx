@@ -311,7 +311,7 @@ export const DeployToProjectDialog: React.FC<DeployToProjectDialogProps> = ({
                 variant={sourceTab === "group" ? "default" : "ghost"}
                 onClick={() => setSourceTab("group")}
               >
-                <Layers className="mr-1 h-3.5 w-3.5" />
+                <Layers className="h-3.5 w-3.5" />
                 {t("projects.deployGroup")}
               </Button>
             </div>

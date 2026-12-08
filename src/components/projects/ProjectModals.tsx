@@ -165,7 +165,7 @@ export const AddProjectDialog: React.FC<AddProjectDialogProps> = ({
                   className="shrink-0"
                   onClick={() => void handlePickFolder()}
                 >
-                  <FolderOpen className="mr-1.5 h-4 w-4" />
+                  <FolderOpen className="h-4 w-4" />
                   {t("projects.browseDirectory")}
                 </Button>
               </div>

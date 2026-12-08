@@ -1121,7 +1121,7 @@ export const ProjectsPage: React.FC = () => {
               </p>
             </div>
             <Button size="sm" onClick={() => setAddOpen(true)}>
-              <Plus className="mr-1 h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" />
               {t("projects.addProject")}
             </Button>
           </div>
@@ -1157,7 +1157,7 @@ export const ProjectsPage: React.FC = () => {
                   variant="outline"
                   onClick={() => setAddOpen(true)}
                 >
-                  <FolderPlus className="mr-1.5 h-3.5 w-3.5" />
+                  <FolderPlus className="h-3.5 w-3.5" />
                   {t("projects.addProject")}
                 </Button>
               </div>
@@ -1325,7 +1325,7 @@ export const ProjectsPage: React.FC = () => {
                           variant="outline"
                           className="border-emerald-500/30 bg-emerald-500/10 text-xs font-medium text-emerald-700 dark:text-emerald-300"
                         >
-                          <GitBranch className="mr-1 h-3 w-3" />
+                          <GitBranch className="h-3 w-3" />
                           {activeListItem.isWorktree
                             ? t("projects.gitWorktree")
                             : t("projects.gitRepo")}
@@ -1404,9 +1404,9 @@ export const ProjectsPage: React.FC = () => {
                         title="按技能组一键部署或取消部署"
                       >
                         {groupBusy ? (
-                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin opacity-75" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin opacity-75" />
                         ) : (
-                          <Layers className="mr-1.5 h-3.5 w-3.5 opacity-85" />
+                          <Layers className="h-3.5 w-3.5 opacity-85" />
                         )}
                         <span className="max-w-[7.5rem] truncate tabular-nums">
                           {groupBusy
@@ -1417,7 +1417,7 @@ export const ProjectsPage: React.FC = () => {
                                 ? `技能组 (${appliedGroups.length})`
                                 : "技能组"}
                         </span>
-                        <ChevronsUpDown className="ml-1 h-3 w-3 opacity-55" />
+                        <ChevronsUpDown className="h-3 w-3 opacity-55" />
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="z-[100] w-72 p-0" align="start">
@@ -1553,7 +1553,7 @@ export const ProjectsPage: React.FC = () => {
                     disabled={scanning}
                   >
                     <RefreshCw
-                      className={`mr-1.5 h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`}
+                      className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`}
                     />
                     {t("projects.rescan")}
                   </Button>
@@ -1628,7 +1628,7 @@ export const ProjectsPage: React.FC = () => {
                         disabled={updateDeploymentsMutation.isPending}
                         onClick={() => void handleBatchUpdateOutdated()}
                       >
-                        <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                        <RefreshCw className="h-3.5 w-3.5" />
                         {t("projects.batchUpdate")} ({outdatedItems.length})
                       </Button>
                     )}
@@ -1640,7 +1640,7 @@ export const ProjectsPage: React.FC = () => {
                         disabled={importGlobalMutation.isPending}
                         onClick={() => void handleBatchImportUnmanaged()}
                       >
-                        <Download className="mr-1.5 h-3.5 w-3.5" />
+                        <Download className="h-3.5 w-3.5" />
                         {t("projects.importAllUnmanaged")} (
                         {importableUnmanaged.length})
                       </Button>
@@ -2004,7 +2004,7 @@ export const ProjectsPage: React.FC = () => {
                                             }`}
                                           >
                                             {!isCopyLike && (
-                                              <Link2 className="mr-1 h-2.5 w-2.5" />
+                                              <Link2 className="h-2.5 w-2.5" />
                                             )}
                                             {`${prefix}${label}`}
                                           </Badge>
@@ -2090,7 +2090,7 @@ export const ProjectsPage: React.FC = () => {
                                             className={`h-5 px-1.5 py-0 text-[10px] leading-none ${badge.className}`}
                                           >
                                             {isDetached && (
-                                              <Link2 className="mr-1 h-2.5 w-2.5" />
+                                              <Link2 className="h-2.5 w-2.5" />
                                             )}
                                             {`${prefix}${statusLabel}`}
                                           </Badge>
@@ -2154,7 +2154,7 @@ export const ProjectsPage: React.FC = () => {
                                                 setDiffSkill(entry)
                                               }
                                             >
-                                              <FileDiff className="mr-1 h-3 w-3" />
+                                              <FileDiff className="h-3 w-3" />
                                               {t("projects.actions.reviewDiff")}
                                             </Button>
                                           )}
@@ -2172,7 +2172,7 @@ export const ProjectsPage: React.FC = () => {
                                                 setDiffSkill(entry)
                                               }
                                             >
-                                              <FileDiff className="mr-1 h-3 w-3" />
+                                              <FileDiff className="h-3 w-3" />
                                               {t("projects.actions.diff")}
                                             </Button>
                                           )}
@@ -2190,7 +2190,7 @@ export const ProjectsPage: React.FC = () => {
                                                 )
                                               }
                                             >
-                                              <RefreshCw className="mr-1 h-3 w-3" />
+                                              <RefreshCw className="h-3 w-3" />
                                               {t(
                                                 "projects.actions.updateShort",
                                               )}
@@ -2214,7 +2214,7 @@ export const ProjectsPage: React.FC = () => {
                                                 )
                                               }
                                             >
-                                              <Download className="mr-1 h-3 w-3" />
+                                              <Download className="h-3 w-3" />
                                               {t(
                                                 "projects.actions.importToGlobal",
                                               )}
@@ -2247,7 +2247,7 @@ export const ProjectsPage: React.FC = () => {
                                               void handlePromote(entry)
                                             }
                                           >
-                                            <ArrowUpRight className="mr-1 h-3 w-3" />
+                                            <ArrowUpRight className="h-3 w-3" />
                                             {t("projects.actions.promote")}
                                           </Button>
                                         )}
@@ -2422,7 +2422,7 @@ export const ProjectsPage: React.FC = () => {
                   onClick={() => void executeModeSwitch(true)}
                 >
                   {convertingMode && (
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   )}
                   {t("projects.modeSwitchDialog.confirmConvert")}
                 </Button>

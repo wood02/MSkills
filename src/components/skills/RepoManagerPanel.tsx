@@ -169,9 +169,9 @@ export function RepoManagerPanel({
             type="button"
           >
             {isAdding ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Plus className="h-4 w-4 mr-2" />
+              <Plus className="h-4 w-4" />
             )}
             {isAdding ? t("skills.repo.adding") : t("skills.repo.add")}
           </Button>

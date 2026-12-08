@@ -142,7 +142,7 @@ export const PasteImportDialog: React.FC<PasteImportDialogProps> = ({
             onClick={() => void handleParse()}
             disabled={!extractedUrl || parsing}
           >
-            {parsing && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+            {parsing && <Loader2 className="w-4 h-4 animate-spin" />}
             {t("share.parseAndReview")}
           </Button>
         </DialogFooter>

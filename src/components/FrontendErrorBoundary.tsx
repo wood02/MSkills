@@ -54,7 +54,7 @@ export class FrontendErrorBoundary extends React.Component<
             </div>
           </div>
           <Button className="w-full" onClick={() => window.location.reload()}>
-            <RefreshCw className="mr-2 size-4" />
+            <RefreshCw className="size-4" />
             {i18n.t("errors.reloadInterface", {
               defaultValue: "重新加载界面",
             })}
