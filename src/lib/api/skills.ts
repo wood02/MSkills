@@ -198,6 +198,19 @@ export interface SkillRepo {
   enabled: boolean;
 }
 
+/** 批量安装失败项 */
+export interface BatchInstallFailure {
+  key: string;
+  name: string;
+  error: string;
+}
+
+/** 批量安装结果 */
+export interface BatchInstallResult {
+  installed: InstalledSkill[];
+  failed: BatchInstallFailure[];
+}
+
 // ========== API ==========
 
 export const skillsApi = {
@@ -275,6 +288,14 @@ export const skillsApi = {
     currentApp: AppId,
   ): Promise<InstalledSkill> {
     return await invoke("install_skill_unified", { skill, currentApp });
+  },
+
+  /** 批量安装 Skills（按仓库分组复用归档下载） */
+  async installBatch(
+    skills: DiscoverableSkill[],
+    currentApp: AppId,
+  ): Promise<BatchInstallResult> {
+    return await invoke("install_skills_batch", { skills, currentApp });
   },
 
   /** 卸载 Skill（统一卸载） */

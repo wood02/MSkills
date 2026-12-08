@@ -112,6 +112,26 @@ pub struct SkillRepo {
     pub enabled: bool,
 }
 
+/// 批量安装失败项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchInstallFailure {
+    /// 技能唯一标识
+    pub key: String,
+    /// 技能名称
+    pub name: String,
+    /// 失败原因（兼容 format_skill_error 格式）
+    pub error: String,
+}
+
+/// 批量安装结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchInstallResult {
+    /// 成功安装的技能列表
+    pub installed: Vec<InstalledSkill>,
+    /// 安装失败的技能列表
+    pub failed: Vec<BatchInstallFailure>,
+}
+
 /// 技能安装状态（旧版兼容）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillState {
@@ -1004,6 +1024,307 @@ impl SkillService {
         );
 
         Ok(installed_skill)
+    }
+
+    /// 使用已下载（或本地已存在）的仓库目录完成单个 Skill 安装
+    fn install_from_prepared_repo(
+        db: &Arc<Database>,
+        ssot_dir: &Path,
+        skill: &DiscoverableSkill,
+        source_rel: &Path,
+        install_name: &str,
+        current_app: &AppType,
+        downloaded_repo: Option<(&Path, &str)>,
+    ) -> Result<InstalledSkill> {
+        let dest = ssot_dir.join(install_name);
+        let repo_branch = downloaded_repo
+            .map(|(_, branch)| branch.to_string())
+            .unwrap_or_else(|| skill.repo_branch.clone());
+        let mut resolved_doc_path: Option<String> = None;
+        let mut resolved_source: Option<PathBuf> = None;
+
+        if !dest.exists() {
+            let (temp_dir, _) = downloaded_repo
+                .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
+
+            let source =
+                Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
+                    let missing = temp_dir.join(source_rel).display().to_string();
+                    anyhow!(format_skill_error(
+                        "SKILL_DIR_NOT_FOUND",
+                        &[("path", &missing)],
+                        Some("checkRepoUrl"),
+                    ))
+                })?;
+
+            let canonical_temp = temp_dir
+                .canonicalize()
+                .unwrap_or_else(|_| temp_dir.to_path_buf());
+            let canonical_source = source.canonicalize().map_err(|_| {
+                anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &source.display().to_string())],
+                    Some("checkRepoUrl"),
+                ))
+            })?;
+            if !canonical_source.starts_with(&canonical_temp) || !canonical_source.is_dir() {
+                return Err(anyhow!(format_skill_error(
+                    "INVALID_SKILL_DIRECTORY",
+                    &[("directory", &skill.directory)],
+                    Some("checkZipContent"),
+                )));
+            }
+
+            resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
+            resolved_source = Some(canonical_source);
+        }
+
+        let doc_path = Self::choose_doc_path(
+            resolved_doc_path,
+            skill.readme_url.as_deref(),
+            &skill.directory,
+        );
+        let readme_url =
+            Self::build_skill_doc_url(&skill.repo_owner, &skill.repo_name, &repo_branch, &doc_path);
+
+        let _state_guard = skill_state_write_guard();
+        if let Some(existing) = Self::reuse_existing_install(db, skill, install_name, current_app)?
+        {
+            return Ok(existing);
+        }
+
+        if !dest.exists() {
+            let source = resolved_source
+                .as_ref()
+                .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
+            Self::preflight_install_destination(source, install_name, current_app)?;
+            Self::copy_dir_recursive(source, &dest)?;
+        }
+
+        let content_hash = Self::compute_dir_hash(&dest).map(Some).unwrap_or_else(|e| {
+            log::warn!("Failed to compute content hash for {install_name}: {e}");
+            None
+        });
+
+        let installed_skill = InstalledSkill {
+            id: skill.key.clone(),
+            installation_id: Uuid::new_v4().to_string(),
+            name: skill.name.clone(),
+            description: if skill.description.is_empty() {
+                None
+            } else {
+                Some(skill.description.clone())
+            },
+            directory: install_name.to_string(),
+            repo_owner: Some(skill.repo_owner.clone()),
+            repo_name: Some(skill.repo_name.clone()),
+            repo_branch: Some(repo_branch),
+            readme_url,
+            apps: SkillApps::only(current_app),
+            installed_at: chrono::Utc::now().timestamp(),
+            content_hash,
+            updated_at: 0,
+        };
+
+        Self::persist_and_sync_new_skill(db, &installed_skill, current_app)?;
+
+        log::info!(
+            "Skill {} 批量安装成功，已启用 {:?}",
+            installed_skill.name,
+            current_app
+        );
+
+        Ok(installed_skill)
+    }
+
+    /// 批量安装 Skills（按仓库分组，每个仓库仅下载一次归档）
+    pub async fn install_batch(
+        &self,
+        db: &Arc<Database>,
+        skills: &[DiscoverableSkill],
+        current_app: &AppType,
+    ) -> Result<BatchInstallResult> {
+        let ssot_dir = Self::get_ssot_dir()?;
+        let mut installed = Vec::new();
+        let mut failed = Vec::new();
+
+        if skills.is_empty() {
+            return Ok(BatchInstallResult { installed, failed });
+        }
+
+        struct BatchInstallItem<'a> {
+            skill: &'a DiscoverableSkill,
+            source_rel: PathBuf,
+            install_name: String,
+        }
+
+        // 按 (repo_owner, repo_name, repo_branch) 分组并保持首次出现顺序
+        let mut group_indices: HashMap<(String, String, String), usize> = HashMap::new();
+        let mut groups: Vec<(SkillRepo, Vec<BatchInstallItem<'_>>)> = Vec::new();
+
+        for skill in skills {
+            let source_rel = match Self::sanitize_skill_source_path(&skill.directory) {
+                Some(rel) => rel,
+                None => {
+                    failed.push(BatchInstallFailure {
+                        key: skill.key.clone(),
+                        name: skill.name.clone(),
+                        error: format_skill_error(
+                            "INVALID_SKILL_DIRECTORY",
+                            &[("directory", &skill.directory)],
+                            Some("checkZipContent"),
+                        ),
+                    });
+                    continue;
+                }
+            };
+
+            let install_name = match source_rel
+                .file_name()
+                .and_then(|name| Self::sanitize_install_name(&name.to_string_lossy()))
+            {
+                Some(name) => name,
+                None => {
+                    failed.push(BatchInstallFailure {
+                        key: skill.key.clone(),
+                        name: skill.name.clone(),
+                        error: format_skill_error(
+                            "INVALID_SKILL_DIRECTORY",
+                            &[("directory", &skill.directory)],
+                            Some("checkZipContent"),
+                        ),
+                    });
+                    continue;
+                }
+            };
+
+            let item = BatchInstallItem {
+                skill,
+                source_rel,
+                install_name,
+            };
+            let group_key = (
+                skill.repo_owner.to_ascii_lowercase(),
+                skill.repo_name.to_ascii_lowercase(),
+                skill.repo_branch.clone(),
+            );
+            if let Some(&idx) = group_indices.get(&group_key) {
+                groups[idx].1.push(item);
+            } else {
+                let idx = groups.len();
+                group_indices.insert(group_key, idx);
+                groups.push((
+                    SkillRepo {
+                        owner: skill.repo_owner.clone(),
+                        name: skill.repo_name.clone(),
+                        branch: skill.repo_branch.clone(),
+                        enabled: true,
+                    },
+                    vec![item],
+                ));
+            }
+        }
+
+        for (repo, items) in groups {
+            // 先处理已安装可复用的 fast path，收集真正需要安装的项
+            let mut pending: Vec<BatchInstallItem<'_>> = Vec::new();
+            for item in items {
+                let fast_path_result = {
+                    let _state_guard = skill_state_write_guard();
+                    Self::reuse_existing_install(db, item.skill, &item.install_name, current_app)
+                };
+                match fast_path_result {
+                    Ok(Some(existing)) => installed.push(existing),
+                    Ok(None) => pending.push(item),
+                    Err(e) => failed.push(BatchInstallFailure {
+                        key: item.skill.key.clone(),
+                        name: item.skill.name.clone(),
+                        error: e.to_string(),
+                    }),
+                }
+            }
+
+            if pending.is_empty() {
+                continue;
+            }
+
+            let needs_download = pending
+                .iter()
+                .any(|item| !ssot_dir.join(&item.install_name).exists());
+
+            let download_outcome: Option<Result<(tempfile::TempDir, String)>> = if needs_download {
+                let outcome = timeout(
+                    std::time::Duration::from_secs(60),
+                    self.download_repo(&repo),
+                )
+                .await
+                .map_err(|_| {
+                    anyhow!(format_skill_error(
+                        "DOWNLOAD_TIMEOUT",
+                        &[
+                            ("owner", &repo.owner),
+                            ("name", &repo.name),
+                            ("timeout", "60"),
+                        ],
+                        Some("checkNetwork"),
+                    ))
+                })
+                .and_then(|res| res);
+
+                if let Ok((_, ref used_branch)) = outcome {
+                    if used_branch != &repo.branch {
+                        log::info!(
+                            "Skill {}/{} 分支自动回退: {} -> {}",
+                            repo.owner,
+                            repo.name,
+                            repo.branch,
+                            used_branch
+                        );
+                    }
+                }
+
+                Some(outcome)
+            } else {
+                None
+            };
+
+            for item in pending {
+                let dest_exists = ssot_dir.join(&item.install_name).exists();
+                let prepared = match download_outcome.as_ref() {
+                    Some(Ok((temp_guard, used_branch))) => {
+                        Some((temp_guard.path(), used_branch.as_str()))
+                    }
+                    Some(Err(err)) if !dest_exists => {
+                        failed.push(BatchInstallFailure {
+                            key: item.skill.key.clone(),
+                            name: item.skill.name.clone(),
+                            error: err.to_string(),
+                        });
+                        continue;
+                    }
+                    _ => None,
+                };
+
+                match Self::install_from_prepared_repo(
+                    db,
+                    &ssot_dir,
+                    item.skill,
+                    &item.source_rel,
+                    &item.install_name,
+                    current_app,
+                    prepared,
+                ) {
+                    Ok(installed_skill) => installed.push(installed_skill),
+                    Err(e) => failed.push(BatchInstallFailure {
+                        key: item.skill.key.clone(),
+                        name: item.skill.name.clone(),
+                        error: e.to_string(),
+                    }),
+                }
+            }
+        }
+
+        Ok(BatchInstallResult { installed, failed })
     }
 
     /// 卸载 Skill
@@ -9018,5 +9339,61 @@ mod tests {
             SkillService::doc_path_for_source(temp.path(), std::path::Path::new("/elsewhere")),
             None
         );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn install_batch_installs_multiple_skills_from_same_repo_and_isolates_failures() {
+        let home = tempdir().expect("home");
+        let config_dir = home.path().join(".mskills");
+        fs::create_dir_all(&config_dir).expect("isolated config directory");
+        fs::File::create(config_dir.join("mskills.db")).expect("isolated database sentinel");
+        let _home = TestHomeGuard::set(home.path());
+        let _storage = StorageLocationGuard::set(SkillStorageLocation::MSkills);
+        let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+
+        let remote = tempdir().expect("remote repo");
+        write_skill(&remote.path().join("plugins/design/color"), "color");
+        write_skill(&remote.path().join("plugins/design/layout"), "layout");
+
+        let db = Arc::new(Database::memory().expect("memory db"));
+        let service = SkillService {
+            repo_fixture: Some(remote.path().to_path_buf()),
+        };
+
+        let make_discoverable = |dir: &str, name: &str| DiscoverableSkill {
+            key: format!("owner/repo:{dir}"),
+            name: name.to_string(),
+            description: format!("Desc for {name}"),
+            directory: dir.to_string(),
+            readme_url: None,
+            repo_owner: "owner".to_string(),
+            repo_name: "repo".to_string(),
+            repo_branch: "main".to_string(),
+        };
+
+        let result = service
+            .install_batch(
+                &db,
+                &[
+                    make_discoverable("plugins/design/color", "Color"),
+                    make_discoverable("plugins/design/missing", "Missing"),
+                    make_discoverable("plugins/design/layout", "Layout"),
+                    make_discoverable("../escape", "Escape"),
+                ],
+                &AppType::Claude,
+            )
+            .await
+            .expect("batch install should return structured result");
+
+        assert_eq!(result.installed.len(), 2);
+        assert_eq!(result.failed.len(), 2);
+        assert!(result.installed.iter().any(|s| s.directory == "color"));
+        assert!(result.installed.iter().any(|s| s.directory == "layout"));
+        assert!(result.failed.iter().any(|f| f.name == "Missing"));
+        assert!(result.failed.iter().any(|f| f.name == "Escape"));
+
+        let saved = db.get_all_installed_skills().expect("list installed");
+        assert_eq!(saved.len(), 2);
     }
 }

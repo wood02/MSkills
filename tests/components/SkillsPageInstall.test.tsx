@@ -20,6 +20,14 @@ import type {
 } from "@/lib/api/skills";
 
 const installMutateAsyncMock = vi.fn();
+const batchInstallMutateAsyncMock = vi.fn();
+let batchInstallPendingMock = false;
+let installedSkillsMock: Array<{
+  id: string;
+  directory: string;
+  repoOwner?: string;
+  repoName?: string;
+}> = [];
 let discoverableSkillsMock: DiscoverableSkill[] = [];
 let skillReposMock: SkillRepo[] = [];
 const refetchDiscoverableMock = vi.fn();
@@ -83,6 +91,7 @@ const setSearchResult = (
 vi.mock("sonner", () => ({
   toast: {
     success: vi.fn(),
+    warning: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
   },
@@ -110,11 +119,15 @@ vi.mock("@/hooks/useSkills", () => ({
     refetch: refetchDiscoverableMock,
   }),
   useInstalledSkills: () => ({
-    data: [],
+    data: installedSkillsMock,
     isLoading: false,
   }),
   useInstallSkill: () => ({
     mutateAsync: installMutateAsyncMock,
+  }),
+  useInstallSkillsBatch: () => ({
+    mutateAsync: batchInstallMutateAsyncMock,
+    isPending: batchInstallPendingMock,
   }),
   useSkillRepos: () => ({
     data: skillReposMock,
@@ -200,6 +213,13 @@ describe("SkillsPage - skills.sh install (regression)", () => {
   beforeEach(() => {
     installMutateAsyncMock.mockReset();
     installMutateAsyncMock.mockResolvedValue({});
+    batchInstallMutateAsyncMock.mockReset();
+    batchInstallMutateAsyncMock.mockResolvedValue({
+      installed: [],
+      failed: [],
+    });
+    batchInstallPendingMock = false;
+    installedSkillsMock = [];
     discoverableSkillsMock = [];
     skillReposMock = [];
     refetchDiscoverableMock.mockReset();
@@ -677,5 +697,140 @@ describe("SkillsPage - skills.sh install (regression)", () => {
       .setup()
       .click(screen.getByRole("button", { name: "skills.skillssh.retry" }));
     expect(fetchLeaderboardPageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters by directory and batch-installs all uninstalled skills in that directory", async () => {
+    skillReposMock = [makeSkillRepo()];
+    discoverableSkillsMock = [
+      makeDiscoverableSkill({
+        key: "owner-a/repo-a:plugins/design/color",
+        name: "Color",
+        directory: "plugins/design/color",
+      }),
+      makeDiscoverableSkill({
+        key: "owner-a/repo-a:plugins/design/layout",
+        name: "Layout",
+        directory: "plugins/design/layout",
+      }),
+      makeDiscoverableSkill({
+        key: "owner-a/repo-a:plugins/design/already-installed",
+        name: "Already Installed",
+        directory: "plugins/design/already-installed",
+      }),
+      makeDiscoverableSkill({
+        key: "owner-a/repo-a:plugins/backend/sql",
+        name: "SQL",
+        directory: "plugins/backend/sql",
+      }),
+    ];
+    installedSkillsMock = [
+      {
+        id: "owner-a/repo-a:plugins/design/already-installed",
+        directory: "already-installed",
+        repoOwner: "owner-a",
+        repoName: "repo-a",
+      },
+    ];
+    batchInstallMutateAsyncMock.mockResolvedValue({
+      installed: [
+        { id: "owner-a/repo-a:plugins/design/color" },
+        { id: "owner-a/repo-a:plugins/design/layout" },
+      ],
+      failed: [],
+    });
+
+    render(<SkillsPage initialApp="codex" />);
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: "skills.searchSource.repos" }),
+    );
+    const searchInput = screen.getByPlaceholderText("skills.searchPlaceholder");
+    await user.type(searchInput, "plugins/design");
+
+    expect(screen.getByText("Color")).toBeInTheDocument();
+    expect(screen.getByText("Layout")).toBeInTheDocument();
+    expect(screen.getByText("Already Installed")).toBeInTheDocument();
+    expect(screen.queryByText("SQL")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "skills.batchInstall.toggle" }),
+    );
+    await user.click(screen.getByRole("button", { name: "skills.selectAll" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "skills.batchInstall.installSelected",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(batchInstallMutateAsyncMock).toHaveBeenCalledTimes(1);
+    });
+    expect(batchInstallMutateAsyncMock).toHaveBeenCalledWith({
+      currentApp: "codex",
+      skills: [
+        expect.objectContaining({
+          key: "owner-a/repo-a:plugins/design/color",
+          directory: "plugins/design/color",
+        }),
+        expect.objectContaining({
+          key: "owner-a/repo-a:plugins/design/layout",
+          directory: "plugins/design/layout",
+        }),
+      ],
+    });
+  });
+
+  it("keeps failed items selected when batch installation partially fails", async () => {
+    skillReposMock = [makeSkillRepo()];
+    discoverableSkillsMock = [
+      makeDiscoverableSkill({
+        key: "owner-a/repo-a:alpha",
+        name: "Alpha",
+        directory: "alpha",
+      }),
+      makeDiscoverableSkill({
+        key: "owner-a/repo-a:beta",
+        name: "Beta",
+        directory: "beta",
+      }),
+    ];
+    batchInstallMutateAsyncMock.mockResolvedValue({
+      installed: [{ id: "owner-a/repo-a:alpha" }],
+      failed: [
+        {
+          key: "owner-a/repo-a:beta",
+          name: "Beta",
+          error: "SKILL_DIR_NOT_FOUND",
+        },
+      ],
+    });
+
+    render(<SkillsPage initialApp="claude" />);
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: "skills.searchSource.repos" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "skills.batchInstall.toggle" }),
+    );
+    await user.click(screen.getByRole("button", { name: "skills.selectAll" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "skills.batchInstall.installSelected",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(batchInstallMutateAsyncMock).toHaveBeenCalledTimes(1);
+    });
+    // Stays in batch mode with only the failed item checked
+    const checkboxes = screen.getAllByRole("checkbox", {
+      name: "skills.batchInstall.selectSkill",
+    });
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0]).not.toBeChecked();
+    expect(checkboxes[1]).toBeChecked();
   });
 });

@@ -2670,6 +2670,16 @@
     "loadFailed": "読み込みに失敗しました",
     "installSuccess": "スキル {{name}} をインストールしました",
     "installFailed": "インストールに失敗しました",
+    "batchInstall": {
+      "toggle": "一括インストール",
+      "selectedSummary": "{{selected}} / {{total}} 件を選択中",
+      "selectSkill": "スキル {{name}} を選択",
+      "installSelected": "選択をインストール ({{count}})",
+      "installing": "インストール中 ({{count}})...",
+      "success": "{{count}} 件のスキルをインストールしました",
+      "partialSuccess": "{{succeeded}} 件インストール、{{failed}} 件失敗",
+      "allFailed": "{{count}} 件のインストールに失敗しました"
+    },
     "uninstallSuccess": "スキル {{name}} をアンインストールしました",
     "uninstallPiPreserved": "Pi のコピーが MSkills 管理下であることを確認できなかったため、そのまま残しました: {{path}}",
     "uninstallPiCleanupIncomplete": "Pi のクリーンアップを完了できませんでした。Pi Skills ディレクトリにコピーが残っていないか手動で確認してください。",

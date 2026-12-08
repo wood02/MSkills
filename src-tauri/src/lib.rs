@@ -1101,6 +1101,7 @@ pub fn run() {
             commands::get_skill_backups,
             commands::delete_skill_backup,
             commands::install_skill_unified,
+            commands::install_skills_batch,
             commands::uninstall_skill_unified,
             commands::preview_skill_uninstall_impact,
             commands::uninstall_skill_with_options,

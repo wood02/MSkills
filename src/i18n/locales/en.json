@@ -2670,6 +2670,16 @@
     "loadFailed": "Failed to load",
     "installSuccess": "Skill {{name}} installed",
     "installFailed": "Failed to install",
+    "batchInstall": {
+      "toggle": "Batch Install",
+      "selectedSummary": "{{selected}} / {{total}} installable selected",
+      "selectSkill": "Select skill {{name}}",
+      "installSelected": "Install Selected ({{count}})",
+      "installing": "Installing ({{count}})...",
+      "success": "Installed {{count}} skills",
+      "partialSuccess": "Installed {{succeeded}} skills, {{failed}} failed",
+      "allFailed": "Failed to install {{count}} skills"
+    },
     "uninstallSuccess": "Skill {{name}} uninstalled",
     "uninstallPiPreserved": "Pi's copy could not be verified as MSkills-managed and was left in place: {{path}}",
     "uninstallPiCleanupIncomplete": "Pi cleanup could not be completed. Check the Pi Skills directory manually for a leftover copy.",

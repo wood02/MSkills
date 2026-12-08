@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -16,7 +17,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  Download,
   Filter,
+  ListChecks,
   Loader2,
   RefreshCw,
   Search,
@@ -33,6 +36,7 @@ import {
   useDiscoverableSkills,
   useInstalledSkills,
   useInstallSkill,
+  useInstallSkillsBatch,
   useSkillRepos,
   useAddSkillRepo,
   useRemoveSkillRepo,
@@ -136,6 +140,10 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
     const [filterStatus, setFilterStatus] = useState<
       "all" | "installed" | "uninstalled"
     >("all");
+    const [batchMode, setBatchMode] = useState(false);
+    const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
+      () => new Set(),
+    );
 
     // skills.sh 搜索状态
     const [searchSource, setSearchSource] =
@@ -251,6 +259,8 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
 
     // Mutations
     const installMutation = useInstallSkill();
+    const batchInstallMutation = useInstallSkillsBatch();
+    const isBatchInstalling = batchInstallMutation.isPending;
     const addRepoMutation = useAddSkillRepo();
     const removeRepoMutation = useRemoveSkillRepo();
 
@@ -460,14 +470,200 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
       const query = searchQuery.toLowerCase();
       return byStatus.filter((skill) => {
         const name = skill.name?.toLowerCase() || "";
+        const directory = skill.directory?.toLowerCase() || "";
         const repo =
           skill.repoOwner && skill.repoName
             ? `${skill.repoOwner}/${skill.repoName}`.toLowerCase()
             : "";
 
-        return name.includes(query) || repo.includes(query);
+        return (
+          name.includes(query) ||
+          directory.includes(query) ||
+          repo.includes(query)
+        );
       });
     }, [skills, searchQuery, filterRepo, filterStatus]);
+
+    // 当前视图下可批量安装的技能列表
+    const installableEntries = useMemo(() => {
+      if (isCustom) {
+        return filteredCustomRows
+          .filter((row) =>
+            Boolean(
+              row.skill &&
+                row.skill.repoOwner &&
+                !isSkillsShInstalled(row.skill),
+            ),
+          )
+          .map((row) => ({
+            cardKey: row.key,
+            skill: row.skill!,
+          }));
+      }
+      if (effectiveSource === "repos") {
+        return filteredSkills
+          .filter((skill) => !skill.installed && Boolean(skill.repoOwner))
+          .map((skill) => ({
+            cardKey: skill.key,
+            skill,
+          }));
+      }
+      return filteredSkillsShItems
+        .filter(
+          (skill) => !isSkillsShInstalled(skill) && Boolean(skill.repoOwner),
+        )
+        .map((skill) => ({
+          cardKey: skill.key,
+          skill: toDiscoverableSkill(skill),
+        }));
+    }, [
+      isCustom,
+      effectiveSource,
+      filteredCustomRows,
+      filteredSkills,
+      filteredSkillsShItems,
+      installedKeys,
+    ]);
+
+    const selectedEntries = useMemo(
+      () =>
+        installableEntries.filter((entry) => selectedKeys.has(entry.cardKey)),
+      [installableEntries, selectedKeys],
+    );
+    const allVisibleSelected =
+      installableEntries.length > 0 &&
+      selectedEntries.length === installableEntries.length;
+    const someVisibleSelected =
+      selectedEntries.length > 0 && !allVisibleSelected;
+
+    const handleToggleBatchMode = () => {
+      if (isBatchInstalling) return;
+      setBatchMode((prev) => {
+        if (prev) {
+          setSelectedKeys(new Set());
+        }
+        return !prev;
+      });
+    };
+
+    const handleExitBatchMode = () => {
+      if (isBatchInstalling) return;
+      setBatchMode(false);
+      setSelectedKeys(new Set());
+    };
+
+    const handleToggleSelect = (cardKey: string) => {
+      if (isBatchInstalling) return;
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(cardKey)) {
+          next.delete(cardKey);
+        } else {
+          next.add(cardKey);
+        }
+        return next;
+      });
+    };
+
+    const handleSelectAllVisible = () => {
+      if (isBatchInstalling) return;
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        installableEntries.forEach((entry) => next.add(entry.cardKey));
+        return next;
+      });
+    };
+
+    const handleDeselectAllVisible = () => {
+      if (isBatchInstalling) return;
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        installableEntries.forEach((entry) => next.delete(entry.cardKey));
+        return next;
+      });
+    };
+
+    const handleBatchInstall = async () => {
+      if (selectedEntries.length === 0 || isBatchInstalling) return;
+      const skillsToInstall = selectedEntries.map((entry) => entry.skill);
+
+      try {
+        const result = await batchInstallMutation.mutateAsync({
+          skills: skillsToInstall,
+          currentApp,
+        });
+        const succeededCount = result.installed.length;
+        const failedCount = result.failed.length;
+
+        if (failedCount === 0) {
+          toast.success(
+            t("skills.batchInstall.success", { count: succeededCount }),
+            { closeButton: true },
+          );
+          setSelectedKeys(new Set());
+          setBatchMode(false);
+        } else if (succeededCount > 0) {
+          const firstFailure = result.failed[0];
+          const { description } = formatSkillError(
+            firstFailure.error,
+            t,
+            "skills.installFailed",
+          );
+          toast.warning(
+            t("skills.batchInstall.partialSuccess", {
+              succeeded: succeededCount,
+              failed: failedCount,
+            }),
+            {
+              description: `${firstFailure.name}: ${description}`,
+              duration: 10000,
+              closeButton: true,
+            },
+          );
+          const failedKeySet = new Set(result.failed.map((f) => f.key));
+          setSelectedKeys(
+            new Set(
+              selectedEntries
+                .filter((entry) => failedKeySet.has(entry.skill.key))
+                .map((entry) => entry.cardKey),
+            ),
+          );
+        } else {
+          const firstFailure = result.failed[0];
+          const { title, description } = formatSkillError(
+            firstFailure.error,
+            t,
+            "skills.installFailed",
+          );
+          toast.error(
+            t("skills.batchInstall.allFailed", { count: failedCount }),
+            {
+              description: `${firstFailure.name}: ${description || title}`,
+              duration: 10000,
+            },
+          );
+        }
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : String(error);
+        const { title, description } = formatSkillError(
+          errorMessage,
+          t,
+          "skills.installFailed",
+        );
+        toast.error(title, {
+          description,
+          duration: 10000,
+        });
+        console.error("Batch install skills failed:", error);
+      }
+    };
+
+    // 切换来源时重置批量选择状态，避免误装隐藏页签的已选项
+    useEffect(() => {
+      setSelectedKeys(new Set());
+      setBatchMode(false);
+    }, [effectiveSource]);
 
     // 是否有更多 skills.sh 结果
     const hasMoreSkillsSh = browsingLeaderboard
@@ -495,6 +691,7 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                 <button
                   type="button"
                   aria-pressed={effectiveSource === "repos"}
+                  disabled={isBatchInstalling}
                   className={cn(
                     "h-full min-w-[60px] rounded-md px-3 text-xs transition-all",
                     effectiveSource === "repos"
@@ -508,6 +705,7 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                 <button
                   type="button"
                   aria-pressed={effectiveSource === "skillssh"}
+                  disabled={isBatchInstalling}
                   className={cn(
                     "h-full min-w-[74px] rounded-md px-3 text-xs transition-all",
                     effectiveSource === "skillssh"
@@ -521,6 +719,7 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                 <button
                   type="button"
                   aria-pressed={isCustom}
+                  disabled={isBatchInstalling}
                   className={cn(
                     "h-full min-w-[66px] rounded-md px-3 text-xs transition-all",
                     isCustom
@@ -895,15 +1094,122 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                     )}
                   >
                     {fetchingSkillsSh ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <Search className="mr-1.5 h-3.5 w-3.5" />
+                      <Search className="h-3.5 w-3.5" />
                     )}
                     {t("skills.search")}
                   </Button>
                 </>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-pressed={batchMode}
+                disabled={
+                  isBatchInstalling ||
+                  (!batchMode && installableEntries.length === 0)
+                }
+                onClick={handleToggleBatchMode}
+                className={cn(
+                  "h-9 shrink-0 rounded-lg px-3 text-xs font-medium transition-colors",
+                  batchMode
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                    : "text-foreground",
+                )}
+              >
+                <ListChecks className="h-3.5 w-3.5" />
+                {t("skills.batchInstall.toggle")}
+              </Button>
             </div>
+
+            {batchMode && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
+                <label className="inline-flex cursor-pointer select-none items-center gap-2">
+                  <Checkbox
+                    checked={
+                      allVisibleSelected
+                        ? true
+                        : someVisibleSelected
+                          ? "indeterminate"
+                          : false
+                    }
+                    disabled={
+                      isBatchInstalling || installableEntries.length === 0
+                    }
+                    onCheckedChange={() => {
+                      if (allVisibleSelected) handleDeselectAllVisible();
+                      else handleSelectAllVisible();
+                    }}
+                  />
+                  <span className="font-medium text-foreground">
+                    {t("skills.batchInstall.selectedSummary", {
+                      selected: selectedEntries.length,
+                      total: installableEntries.length,
+                    })}
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={
+                      isBatchInstalling ||
+                      allVisibleSelected ||
+                      installableEntries.length === 0
+                    }
+                    onClick={handleSelectAllVisible}
+                  >
+                    {t("skills.selectAll")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={isBatchInstalling || selectedEntries.length === 0}
+                    onClick={handleDeselectAllVisible}
+                  >
+                    {t("skills.deselectAll")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-[7px] border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+                    disabled={isBatchInstalling || selectedEntries.length === 0}
+                    onClick={() => void handleBatchInstall()}
+                  >
+                    {isBatchInstalling ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    {isBatchInstalling
+                      ? t("skills.batchInstall.installing", {
+                          count: selectedEntries.length,
+                        })
+                      : t("skills.batchInstall.installSelected", {
+                          count: selectedEntries.length,
+                        })}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    disabled={isBatchInstalling}
+                    onClick={handleExitBatchMode}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {effectiveSource === "repos" && searchQuery && (
               <p className="mb-3 text-xs tabular-nums text-muted-foreground">
@@ -994,6 +1300,10 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                           metric: row.metric,
                         }}
                         viewOnly={!row.skill}
+                        selectable={batchMode}
+                        selected={selectedKeys.has(row.key)}
+                        onToggleSelect={handleToggleSelect}
+                        batchInstalling={isBatchInstalling}
                         onInstall={handleInstall}
                       />
                     ))}
@@ -1035,6 +1345,10 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                     <SkillCard
                       key={skill.key}
                       skill={skill}
+                      selectable={batchMode}
+                      selected={selectedKeys.has(skill.key)}
+                      onToggleSelect={handleToggleSelect}
+                      batchInstalling={isBatchInstalling}
                       onInstall={handleInstall}
                     />
                   ))}
@@ -1110,6 +1424,10 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                               installed,
                             }}
                             installs={skill.installs}
+                            selectable={batchMode}
+                            selected={selectedKeys.has(skill.key)}
+                            onToggleSelect={handleToggleSelect}
+                            batchInstalling={isBatchInstalling}
                             onInstall={handleInstall}
                           />
                         );
@@ -1133,7 +1451,7 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                         }
                       >
                         {fetchingSkillsSh && (
-                          <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         )}
                         {t("skills.skillssh.loadMore")}
                       </Button>
