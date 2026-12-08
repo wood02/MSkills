@@ -1102,7 +1102,7 @@ impl SkillService {
         }
 
         let content_hash = Self::compute_dir_hash(&dest).map(Some).unwrap_or_else(|e| {
-            log::warn!("Failed to compute content hash for {}: {e}", install_name);
+            log::warn!("Failed to compute content hash for {install_name}: {e}");
             None
         });
 
@@ -1152,9 +1152,15 @@ impl SkillService {
             return Ok(BatchInstallResult { installed, failed });
         }
 
+        struct BatchInstallItem<'a> {
+            skill: &'a DiscoverableSkill,
+            source_rel: PathBuf,
+            install_name: String,
+        }
+
         // 按 (repo_owner, repo_name, repo_branch) 分组并保持首次出现顺序
         let mut group_indices: HashMap<(String, String, String), usize> = HashMap::new();
-        let mut groups: Vec<(SkillRepo, Vec<(&DiscoverableSkill, PathBuf, String)>)> = Vec::new();
+        let mut groups: Vec<(SkillRepo, Vec<BatchInstallItem<'_>>)> = Vec::new();
 
         for skill in skills {
             let source_rel = match Self::sanitize_skill_source_path(&skill.directory) {
@@ -1192,13 +1198,18 @@ impl SkillService {
                 }
             };
 
+            let item = BatchInstallItem {
+                skill,
+                source_rel,
+                install_name,
+            };
             let group_key = (
                 skill.repo_owner.to_ascii_lowercase(),
                 skill.repo_name.to_ascii_lowercase(),
                 skill.repo_branch.clone(),
             );
             if let Some(&idx) = group_indices.get(&group_key) {
-                groups[idx].1.push((skill, source_rel, install_name));
+                groups[idx].1.push(item);
             } else {
                 let idx = groups.len();
                 group_indices.insert(group_key, idx);
@@ -1209,25 +1220,25 @@ impl SkillService {
                         branch: skill.repo_branch.clone(),
                         enabled: true,
                     },
-                    vec![(skill, source_rel, install_name)],
+                    vec![item],
                 ));
             }
         }
 
         for (repo, items) in groups {
             // 先处理已安装可复用的 fast path，收集真正需要安装的项
-            let mut pending: Vec<(&DiscoverableSkill, PathBuf, String)> = Vec::new();
-            for (skill, source_rel, install_name) in items {
+            let mut pending: Vec<BatchInstallItem<'_>> = Vec::new();
+            for item in items {
                 let fast_path_result = {
                     let _state_guard = skill_state_write_guard();
-                    Self::reuse_existing_install(db, skill, &install_name, current_app)
+                    Self::reuse_existing_install(db, item.skill, &item.install_name, current_app)
                 };
                 match fast_path_result {
                     Ok(Some(existing)) => installed.push(existing),
-                    Ok(None) => pending.push((skill, source_rel, install_name)),
+                    Ok(None) => pending.push(item),
                     Err(e) => failed.push(BatchInstallFailure {
-                        key: skill.key.clone(),
-                        name: skill.name.clone(),
+                        key: item.skill.key.clone(),
+                        name: item.skill.name.clone(),
                         error: e.to_string(),
                     }),
                 }
@@ -1239,7 +1250,7 @@ impl SkillService {
 
             let needs_download = pending
                 .iter()
-                .any(|(_, _, install_name)| !ssot_dir.join(install_name).exists());
+                .any(|item| !ssot_dir.join(&item.install_name).exists());
 
             let download_outcome: Option<Result<(tempfile::TempDir, String)>> = if needs_download {
                 let outcome = timeout(
@@ -1277,16 +1288,16 @@ impl SkillService {
                 None
             };
 
-            for (skill, source_rel, install_name) in pending {
-                let dest_exists = ssot_dir.join(&install_name).exists();
+            for item in pending {
+                let dest_exists = ssot_dir.join(&item.install_name).exists();
                 let prepared = match download_outcome.as_ref() {
                     Some(Ok((temp_guard, used_branch))) => {
                         Some((temp_guard.path(), used_branch.as_str()))
                     }
                     Some(Err(err)) if !dest_exists => {
                         failed.push(BatchInstallFailure {
-                            key: skill.key.clone(),
-                            name: skill.name.clone(),
+                            key: item.skill.key.clone(),
+                            name: item.skill.name.clone(),
                             error: err.to_string(),
                         });
                         continue;
@@ -1297,16 +1308,16 @@ impl SkillService {
                 match Self::install_from_prepared_repo(
                     db,
                     &ssot_dir,
-                    skill,
-                    &source_rel,
-                    &install_name,
+                    item.skill,
+                    &item.source_rel,
+                    &item.install_name,
                     current_app,
                     prepared,
                 ) {
                     Ok(installed_skill) => installed.push(installed_skill),
                     Err(e) => failed.push(BatchInstallFailure {
-                        key: skill.key.clone(),
-                        name: skill.name.clone(),
+                        key: item.skill.key.clone(),
+                        name: item.skill.name.clone(),
                         error: e.to_string(),
                     }),
                 }
