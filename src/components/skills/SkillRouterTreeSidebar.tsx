@@ -160,7 +160,9 @@ export const SkillRouterTreeSidebar: React.FC<SkillRouterTreeSidebarProps> = ({
   const flatDirs = showFlatDirs ? (previewData?.flatDirectories ?? []) : [];
   const flatCount = showFlatDirs
     ? (previewData?.flatCount ??
-      (isMainMode ? (foldCountByApp[previewApp] ?? flatDirs.length) : flatDirs.length))
+      (isMainMode
+        ? (foldCountByApp[previewApp] ?? flatDirs.length)
+        : flatDirs.length))
     : 0;
   const foldedCount = isMainMode
     ? 0

@@ -205,6 +205,14 @@ vi.mock("@/hooks/useSkills", () => ({
   }),
 }));
 
+vi.mock("@/lib/query", () => ({
+  useSettingsQuery: () => ({
+    data: {
+      skillFlatModeTreeView: false,
+    },
+  }),
+}));
+
 vi.mock("@/lib/query/skillRoutes", () => ({
   useSkillRouterStateQuery: () => ({
     data: {

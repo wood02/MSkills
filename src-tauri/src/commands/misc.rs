@@ -4459,14 +4459,12 @@ mod tests {
         let candidates = tool_executable_candidates("antigravity", dir);
         assert!(candidates
             .iter()
-            .any(|p| p.file_name().and_then(|n| n.to_str()) == Some(if cfg!(windows) { "agy.exe" } else { "agy" })));
+            .any(|p| p.file_name().and_then(|n| n.to_str())
+                == Some(if cfg!(windows) { "agy.exe" } else { "agy" })));
 
         #[cfg(not(target_os = "windows"))]
         {
-            assert_eq!(
-                install_command_for("antigravity"),
-                ANTIGRAVITY_INSTALL_UNIX
-            );
+            assert_eq!(install_command_for("antigravity"), ANTIGRAVITY_INSTALL_UNIX);
             assert_eq!(
                 static_fallback_command("antigravity"),
                 ANTIGRAVITY_UPDATE_UNIX
