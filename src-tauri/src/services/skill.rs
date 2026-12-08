@@ -1044,9 +1044,8 @@ impl SkillService {
         let mut resolved_source: Option<PathBuf> = None;
 
         if !dest.exists() {
-            let (temp_dir, _) = downloaded_repo.ok_or_else(|| {
-                anyhow!("Skill directory changed during install; please retry")
-            })?;
+            let (temp_dir, _) = downloaded_repo
+                .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
 
             let source =
                 Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {

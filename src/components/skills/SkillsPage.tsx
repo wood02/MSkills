@@ -186,10 +186,10 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
       const query = searchQuery.trim().toLowerCase();
       return query
         ? rows.filter((row) =>
-          `${row.name} ${row.description} ${row.skill?.repoOwner ?? ""}/${row.skill?.repoName ?? ""}`
-            .toLowerCase()
-            .includes(query),
-        )
+            `${row.name} ${row.description} ${row.skill?.repoOwner ?? ""}/${row.skill?.repoName ?? ""}`
+              .toLowerCase()
+              .includes(query),
+          )
         : rows;
     }, [customRanking.data, customRanking.isError, searchQuery]);
     const reloadCustom = () => {
@@ -491,8 +491,8 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
           .filter((row) =>
             Boolean(
               row.skill &&
-              row.skill.repoOwner &&
-              !isSkillsShInstalled(row.skill),
+                row.skill.repoOwner &&
+                !isSkillsShInstalled(row.skill),
             ),
           )
           .map((row) => ({
@@ -1191,11 +1191,11 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                     )}
                     {isBatchInstalling
                       ? t("skills.batchInstall.installing", {
-                        count: selectedEntries.length,
-                      })
+                          count: selectedEntries.length,
+                        })
                       : t("skills.batchInstall.installSelected", {
-                        count: selectedEntries.length,
-                      })}
+                          count: selectedEntries.length,
+                        })}
                   </Button>
                   <Button
                     type="button"
@@ -1402,13 +1402,13 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                       {filterStatus !== "all" && skillsShItems.length > 0
                         ? t("skills.noResults")
                         : t(
-                          browsingLeaderboard
-                            ? "skills.skillssh.leaderboardEmpty"
-                            : "skills.skillssh.noResults",
-                          {
-                            query: skillsShQuery,
-                          },
-                        )}
+                            browsingLeaderboard
+                              ? "skills.skillssh.leaderboardEmpty"
+                              : "skills.skillssh.noResults",
+                            {
+                              query: skillsShQuery,
+                            },
+                          )}
                     </p>
                   </div>
                 ) : (
@@ -1446,8 +1446,8 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
                           browsingLeaderboard
                             ? leaderboard.fetchNextPage()
                             : setSkillsShOffset(
-                              (prev) => prev + SKILLSSH_PAGE_SIZE,
-                            )
+                                (prev) => prev + SKILLSSH_PAGE_SIZE,
+                              )
                         }
                       >
                         {fetchingSkillsSh && (
