@@ -159,6 +159,8 @@ export interface Settings {
   skillUpdateCheckInterval?: SkillUpdateCheckInterval;
   // 主列表与技能路由勾选是否双向同步（默认关闭）
   skillRouterBidirectionalSync?: boolean;
+  // 平铺模式下是否支持展开/查看右侧目录树（默认关闭）
+  skillFlatModeTreeView?: boolean;
 
   // ===== MCP 设置 =====
   // 进入 MCP 页面时是否自动探测超过 TTL 的远程 HTTP/SSE 服务（默认开启）

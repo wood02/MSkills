@@ -941,6 +941,10 @@
       "disabledToast": "已关闭双向同步：主列表与技能路由将独立维护",
       "failedToast": "切换双向同步失败: {{detail}}"
     },
+    "skillFlatModeTreeView": {
+      "title": "平铺模式支持查看目录树",
+      "description": "开启后，切换到「平铺」模式时仍固定保留目录树展开/收起按钮与右侧磁盘目录树预览；关闭则仅在「路由 / 混合」模式下显示"
+    },
     "mcp": {
       "autoProbeRemote": {
         "title": "进入 MCP 页自动探测远程服务",
@@ -2981,7 +2985,9 @@
       "previewAction": "查看 / 编辑文档",
       "resizeTree": "拖拽调节目录树宽度",
       "foldedCountTitle": "已折叠 {{folded}} / {{total}} 个 Skill",
+      "flatCountTitle": "已平铺 {{flat}} / {{total}} 个 Skill",
       "residentSavedBadge": "常驻 ~{{foldTokens}} tok · 省 {{savedPct}}%",
+      "flatResidentBadge": "常驻 ~{{flatTokens}} tok",
       "ratioOfFlat": "当前占平铺 {{pct}}%",
       "flatBaseline": "平铺基准 ~{{flatTokens}} tok",
       "copyPath": "复制",

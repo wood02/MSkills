@@ -941,6 +941,10 @@
       "disabledToast": "双方向同期を無効にしました",
       "failedToast": "双方向同期の切り替えに失敗しました: {{detail}}"
     },
+    "skillFlatModeTreeView": {
+      "title": "フラットモードでディレクトリツリーを表示",
+      "description": "有効にすると、フラットモードでもディレクトリツリーの開閉ボタンと右側のディスクツリープレビューを利用できます。無効時はルーター・ハイブリッドモードでのみ表示されます。"
+    },
     "mcp": {
       "autoProbeRemote": {
         "title": "MCP 画面を開いた時にリモートを自動診断",
@@ -2981,7 +2985,9 @@
       "previewAction": "ドキュメント表示・編集",
       "resizeTree": "ドラッグでツリーの幅を調整",
       "foldedCountTitle": "{{folded}} / {{total}} 件を折りたたみ",
+      "flatCountTitle": "{{flat}} / {{total}} 件をフラット",
       "residentSavedBadge": "常駐 ~{{foldTokens}} tok · {{savedPct}}% 削減",
+      "flatResidentBadge": "常駐 ~{{flatTokens}} tok",
       "ratioOfFlat": "フラットの {{pct}}%",
       "flatBaseline": "フラット基準 ~{{flatTokens}} tok",
       "copyPath": "コピー",

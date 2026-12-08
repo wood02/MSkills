@@ -941,6 +941,10 @@
       "disabledToast": "Bidirectional sync disabled",
       "failedToast": "Failed to update bidirectional sync: {{detail}}"
     },
+    "skillFlatModeTreeView": {
+      "title": "Show directory tree in flat mode",
+      "description": "When enabled, the directory tree toggle button and right-hand disk tree sidebar remain available in Flat mode; when disabled, they are shown only in Router and Hybrid modes."
+    },
     "mcp": {
       "autoProbeRemote": {
         "title": "Auto-probe Remote MCP on Open",
@@ -2981,7 +2985,9 @@
       "previewAction": "View / Edit Doc",
       "resizeTree": "Drag to resize directory tree",
       "foldedCountTitle": "Folded {{folded}} / {{total}} skills",
+      "flatCountTitle": "Flat {{flat}} / {{total}} skills",
       "residentSavedBadge": "~{{foldTokens}} tok · -{{savedPct}}%",
+      "flatResidentBadge": "~{{flatTokens}} tok",
       "ratioOfFlat": "{{pct}}% of flat",
       "flatBaseline": "Flat ~{{flatTokens}} tok",
       "copyPath": "Copy",

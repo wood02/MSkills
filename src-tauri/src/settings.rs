@@ -463,6 +463,9 @@ pub struct AppSettings {
     /// 主列表与技能路由勾选是否双向同步（默认关闭）
     #[serde(default)]
     pub skill_router_bidirectional_sync: bool,
+    /// 平铺模式下是否支持展开/查看右侧目录树（默认关闭）
+    #[serde(default)]
+    pub skill_flat_mode_tree_view: bool,
 
     // ===== MCP 设置 =====
     /// 进入 MCP 页面时是否自动静默探测超过 TTL 的远程 HTTP/SSE 服务（默认开启）
@@ -550,6 +553,7 @@ impl Default for AppSettings {
             skill_usage_week_mode: SkillUsageWeekMode::default(),
             skill_update_check_interval: None,
             skill_router_bidirectional_sync: false,
+            skill_flat_mode_tree_view: false,
             mcp_auto_probe_remote: true,
             mcp_probe_timeout_secs: None,
             webdav_sync: None,

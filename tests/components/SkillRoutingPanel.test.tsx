@@ -114,6 +114,11 @@ describe("SkillRouterTreeSidebar, inline UnifiedSkillsPanel fold mode & SkillMod
     };
 
     server.use(
+      http.post(`${TAURI_ENDPOINT}/get_settings`, () =>
+        HttpResponse.json({
+          skillFlatModeTreeView: false,
+        }),
+      ),
       http.post(`${TAURI_ENDPOINT}/get_installed_skills`, () =>
         HttpResponse.json(SAMPLE_SKILLS),
       ),
@@ -525,6 +530,9 @@ describe("SkillRouterTreeSidebar, inline UnifiedSkillsPanel fold mode & SkillMod
     await user.click(hybridBtn);
 
     expect(onSelectMode).toHaveBeenCalledWith("hybrid");
+    expect(
+      screen.getByRole("button", { name: "skills.routing.modeMainLabel" }),
+    ).toBeInTheDocument();
   });
 
   it("supports hybrid mode Pin controls and shows flat + folded sections in sidebar", async () => {
@@ -640,5 +648,58 @@ describe("SkillRouterTreeSidebar, inline UnifiedSkillsPanel fold mode & SkillMod
     await waitFor(() => {
       expect(resyncedApps).toEqual(["claude"]);
     });
+  });
+
+  it("hides tree sidebar in main mode by default and enables it when skillFlatModeTreeView is on", async () => {
+    const user = userEvent.setup();
+    routerState = {
+      ...routerState,
+      deliveryMode: "main",
+    };
+
+    const { unmount } = renderWithClient(
+      <UnifiedSkillsPanel onOpenDiscovery={() => {}} currentApp="claude" />,
+    );
+    expect(await screen.findByText("frontend-design")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "skills.routing.collapseTree" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_settings`, () =>
+        HttpResponse.json({
+          skillFlatModeTreeView: true,
+        }),
+      ),
+    );
+
+    renderWithClient(
+      <UnifiedSkillsPanel onOpenDiscovery={() => {}} currentApp="claude" />,
+    );
+
+    expect(await screen.findByText("frontend-design")).toBeInTheDocument();
+    expect(
+      await screen.findByText("skills.routing.flatCountTitle"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("mskills-router/SKILL.md"),
+    ).not.toBeInTheDocument();
+
+    const collapseBtn = screen.getByRole("button", {
+      name: "skills.routing.collapseTree",
+    });
+    await user.click(collapseBtn);
+
+    const expandBtn = await screen.findByRole("button", {
+      name: "skills.routing.treeButton",
+    });
+    await user.click(expandBtn);
+
+    expect(
+      await screen.findByRole("button", {
+        name: "skills.routing.collapseTree",
+      }),
+    ).toBeInTheDocument();
   });
 });
