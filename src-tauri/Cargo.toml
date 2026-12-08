@@ -1,6 +1,6 @@
 [package]
 name = "mskills"
-version = "1.0.16"
+version = "1.0.17"
 description = "Manage AI coding tools, MCP servers, prompts and Skills"
 authors = ["wood02", "Jason Young"]
 license = "MIT"
