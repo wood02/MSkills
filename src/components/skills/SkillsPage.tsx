@@ -18,7 +18,6 @@ import {
 } from "@/components/ui/select";
 import {
   Download,
-  Filter,
   ListChecks,
   Loader2,
   RefreshCw,
@@ -31,6 +30,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { SkillCard } from "./SkillCard";
+import { RepoFilterSidebar, type RepoFacet } from "./RepoFilterSidebar";
 import { RepoManagerPanel } from "./RepoManagerPanel";
 import {
   useDiscoverableSkills,
@@ -136,7 +136,8 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
     const { t } = useTranslation();
     const [repoManagerOpen, setRepoManagerOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
-    const [filterRepo, setFilterRepo] = useState<string>("all");
+    // null 表示全选（不按仓库筛选），空数组表示一个都没选
+    const [filterRepos, setFilterRepos] = useState<string[] | null>(null);
     const [filterStatus, setFilterStatus] = useState<
       "all" | "installed" | "uninstalled"
     >("all");
@@ -278,18 +279,6 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
     }, [installedSkills]);
 
     type DiscoverableSkillItem = DiscoverableSkill & { installed: boolean };
-
-    // 从可发现技能中提取所有仓库选项
-    const repoOptions = useMemo(() => {
-      if (!discoverableSkills) return [];
-      const repoSet = new Set<string>();
-      discoverableSkills.forEach((s) => {
-        if (s.repoOwner && s.repoName) {
-          repoSet.add(`${s.repoOwner}/${s.repoName}`);
-        }
-      });
-      return Array.from(repoSet).sort();
-    }, [discoverableSkills]);
 
     // 为发现列表补齐 installed 状态，供 SkillCard 使用
     const skills: DiscoverableSkillItem[] = useMemo(() => {
@@ -448,26 +437,17 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
       }
     };
 
-    // 过滤技能列表（仓库模式）
-    const filteredSkills = useMemo(() => {
-      // 按仓库筛选
-      const byRepo = skills.filter((skill) => {
-        if (filterRepo === "all") return true;
-        const skillRepo = `${skill.repoOwner}/${skill.repoName}`;
-        return skillRepo === filterRepo;
-      });
-
-      // 按安装状态筛选
-      const byStatus = byRepo.filter((skill) => {
+    // 仓库模式：先按安装状态和关键词过滤，仓库筛选在其之上叠加
+    const skillsMatchingOtherFilters = useMemo(() => {
+      const byStatus = skills.filter((skill) => {
         if (filterStatus === "installed") return skill.installed;
         if (filterStatus === "uninstalled") return !skill.installed;
         return true;
       });
 
-      // 按搜索关键词筛选
-      if (!searchQuery.trim()) return byStatus;
+      const query = searchQuery.trim().toLowerCase();
+      if (!query) return byStatus;
 
-      const query = searchQuery.toLowerCase();
       return byStatus.filter((skill) => {
         const name = skill.name?.toLowerCase() || "";
         const directory = skill.directory?.toLowerCase() || "";
@@ -482,7 +462,50 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
           repo.includes(query)
         );
       });
-    }, [skills, searchQuery, filterRepo, filterStatus]);
+    }, [skills, searchQuery, filterStatus]);
+
+    const filteredSkills = useMemo(() => {
+      if (filterRepos === null) return skillsMatchingOtherFilters;
+      return skillsMatchingOtherFilters.filter((skill) =>
+        filterRepos.includes(`${skill.repoOwner}/${skill.repoName}`),
+      );
+    }, [skillsMatchingOtherFilters, filterRepos]);
+
+    // 侧栏仓库列表：计数反映当前关键词与安装状态下的结果数
+    const repoFacets = useMemo(() => {
+      const byRepo = new Map<string, RepoFacet>();
+      skillsMatchingOtherFilters.forEach((skill) => {
+        if (!skill.repoOwner || !skill.repoName) return;
+        const key = `${skill.repoOwner}/${skill.repoName}`;
+        const facet = byRepo.get(key);
+        if (facet) {
+          facet.count += 1;
+        } else {
+          byRepo.set(key, {
+            owner: skill.repoOwner,
+            name: skill.repoName,
+            count: 1,
+          });
+        }
+      });
+      return [...byRepo.values()];
+    }, [skillsMatchingOtherFilters]);
+
+    const repoFullNames = useMemo(
+      () => repoFacets.map((repo) => `${repo.owner}/${repo.name}`),
+      [repoFacets],
+    );
+
+    // 取消某行时从「全选」里减去它；重新覆盖全部仓库时回到全选（null）
+    const handleToggleRepoFilter = (repo: string) => {
+      setFilterRepos((prev) => {
+        const current = prev ?? repoFullNames;
+        const next = current.includes(repo)
+          ? current.filter((item) => item !== repo)
+          : [...current, repo];
+        return repoFullNames.every((name) => next.includes(name)) ? null : next;
+      });
+    };
 
     // 当前视图下可批量安装的技能列表
     const installableEntries = useMemo(() => {
@@ -677,792 +700,768 @@ export const SkillsPage = forwardRef<SkillsPageHandle, SkillsPageProps>(
     }, [effectiveSource, onSourceChange]);
 
     return (
-      <div className="px-6 flex flex-col flex-1 min-h-0 overflow-hidden bg-background/50">
-        {/* 技能网格（可滚动详情区域） */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden animate-fade-in">
-          <div className="py-4">
-            {/* 搜索来源切换 + 搜索框 */}
-            <div className="mb-4 flex flex-col gap-2.5 md:flex-row md:items-center">
-              {/* 来源切换 */}
-              <div
-                className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border-default bg-muted/55 p-0.5"
-                role="group"
-              >
-                <button
-                  type="button"
-                  aria-pressed={effectiveSource === "repos"}
-                  disabled={isBatchInstalling}
-                  className={cn(
-                    "h-full min-w-[60px] rounded-md px-3 text-xs transition-all",
-                    effectiveSource === "repos"
-                      ? "bg-background font-semibold text-foreground shadow-sm"
-                      : "font-medium text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => setSearchSource("repos")}
-                >
-                  {t("skills.searchSource.repos")}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={effectiveSource === "skillssh"}
-                  disabled={isBatchInstalling}
-                  className={cn(
-                    "h-full min-w-[74px] rounded-md px-3 text-xs transition-all",
-                    effectiveSource === "skillssh"
-                      ? "bg-background font-semibold text-foreground shadow-sm"
-                      : "font-medium text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => setSearchSource("skillssh")}
-                >
-                  skills.sh
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={isCustom}
-                  disabled={isBatchInstalling}
-                  className={cn(
-                    "h-full min-w-[66px] rounded-md px-3 text-xs transition-all",
-                    isCustom
-                      ? "bg-background font-semibold text-foreground shadow-sm"
-                      : "font-medium text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => setSearchSource("custom")}
-                >
-                  Custom
-                </button>
-              </div>
-
-              {effectiveSource === "repos" ? (
-                <>
-                  {/* 仓库模式搜索框 */}
-                  <div className="relative min-w-0 flex-1">
-                    <Search
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      type="text"
-                      placeholder={t("skills.searchPlaceholder")}
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && searchQuery) {
-                          e.stopPropagation();
-                          setSearchQuery("");
-                        }
-                      }}
-                      className="h-9 rounded-lg pl-9 pr-8 text-[13px]"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery("")}
-                        aria-label={t("common.clear")}
-                        title={t("common.clear")}
-                        className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X aria-hidden="true" className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  {/* 仓库筛选 */}
-                  <Select value={filterRepo} onValueChange={setFilterRepo}>
-                    <SelectTrigger className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[148px] md:max-w-[230px]">
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
-                        <Filter
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75"
-                        />
-                        <span className="truncate">
-                          <SelectValue
-                            placeholder={t("skills.filter.repo")}
-                            className="text-left"
-                          />
-                        </span>
-                      </span>
-                    </SelectTrigger>
-                    <SelectContent className="bg-card text-foreground shadow-lg max-h-64 min-w-[var(--radix-select-trigger-width)]">
-                      <SelectItem
-                        value="all"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.allRepos")}
-                      </SelectItem>
-                      {repoOptions.map((repo) => (
-                        <SelectItem
-                          key={repo}
-                          value={repo}
-                          className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                          title={repo}
-                        >
-                          <span className="truncate block max-w-[200px]">
-                            {repo}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {/* 安装状态筛选 */}
-                  <Select
-                    value={filterStatus}
-                    onValueChange={(val) =>
-                      setFilterStatus(
-                        val as "all" | "installed" | "uninstalled",
-                      )
-                    }
-                  >
-                    <SelectTrigger className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]">
-                      <SelectValue
-                        placeholder={t("skills.filter.placeholder")}
-                        className="text-left"
-                      />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card text-foreground shadow-lg">
-                      <SelectItem
-                        value="all"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.all")}
-                      </SelectItem>
-                      <SelectItem
-                        value="installed"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.installed")}
-                      </SelectItem>
-                      <SelectItem
-                        value="uninstalled"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.uninstalled")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </>
-              ) : isCustom ? (
-                <>
-                  <Select
-                    value={ranking}
-                    onValueChange={(value) =>
-                      setRanking(value as BestSkillsRanking)
-                    }
-                  >
-                    <SelectTrigger
-                      aria-label={t("skills.custom.ranking", "榜单")}
-                      className="h-9 w-full shrink-0 gap-2 rounded-lg bg-background px-2.5 text-[12.5px] font-medium shadow-sm md:w-auto md:min-w-[136px]"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {BEST_SKILLS_RANKINGS.map(([value, label]) => (
-                        <SelectItem key={value} value={value}>
-                          {t(`skills.custom.rankings.${value}`, label)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select value={dataDate} onValueChange={setDataDate}>
-                    <SelectTrigger
-                      aria-label={t("skills.custom.date", "数据日期")}
-                      className="h-9 w-full shrink-0 gap-2 rounded-lg bg-background px-2.5 text-[12.5px] font-medium tabular-nums shadow-sm md:w-auto md:min-w-[120px]"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="latest">
-                        {t("skills.custom.latest", "最新")}
-                      </SelectItem>
-                      {(history.data ?? []).map((date) => (
-                        <SelectItem key={date} value={date}>
-                          {date}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <div className="relative min-w-0 flex-1">
-                    <Search
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      type="text"
-                      placeholder={t("skills.searchPlaceholder")}
-                      value={searchQuery}
-                      onChange={(event) => setSearchQuery(event.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && searchQuery) {
-                          e.stopPropagation();
-                          setSearchQuery("");
-                        }
-                      }}
-                      className="h-9 rounded-lg pl-9 pr-8 text-[13px]"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery("")}
-                        aria-label={t("common.clear")}
-                        title={t("common.clear")}
-                        className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X aria-hidden="true" className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <Select
-                    value={filterStatus}
-                    onValueChange={(val) =>
-                      setFilterStatus(
-                        val as "all" | "installed" | "uninstalled",
-                      )
-                    }
-                  >
-                    <SelectTrigger
-                      aria-label={t("skills.filter.placeholder")}
-                      className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]"
-                    >
-                      <SelectValue
-                        placeholder={t("skills.filter.placeholder")}
-                        className="text-left"
-                      />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card text-foreground shadow-lg">
-                      <SelectItem
-                        value="all"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.all")}
-                      </SelectItem>
-                      <SelectItem
-                        value="installed"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.installed")}
-                      </SelectItem>
-                      <SelectItem
-                        value="uninstalled"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.uninstalled")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-9 w-9 shrink-0 rounded-lg"
-                    aria-label={t("skills.custom.refresh", "刷新榜单")}
-                    disabled={customRanking.isFetching || history.isFetching}
-                    onClick={reloadCustom}
-                  >
-                    <RefreshCw
-                      className={`h-4 w-4${customRanking.isFetching ? " animate-spin" : ""}`}
-                    />
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Select
-                    value={leaderboardView}
-                    onValueChange={(value) =>
-                      setLeaderboardView(value as SkillsShLeaderboardView)
-                    }
-                    disabled={!browsingLeaderboard}
-                  >
-                    <SelectTrigger
-                      aria-label={t("skills.skillssh.sortLabel")}
-                      className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[136px]"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <TrendingUp
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75"
-                        />
-                        <SelectValue />
-                      </span>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all-time">
-                        {t("skills.skillssh.sortAllTime")}
-                      </SelectItem>
-                      <SelectItem value="trending">
-                        {t("skills.skillssh.sortTrending")}
-                      </SelectItem>
-                      <SelectItem value="hot">
-                        {t("skills.skillssh.sortHot")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {/* skills.sh 搜索框 */}
-                  <div className="relative min-w-0 flex-1">
-                    <Search
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      type="text"
-                      placeholder={t("skills.skillssh.searchPlaceholder")}
-                      value={skillsShInput}
-                      onChange={(e) => {
-                        setSkillsShInput(e.target.value);
-                        if (!e.target.value.trim()) {
-                          setSkillsShQuery("");
-                          setSkillsShOffset(0);
-                          setAccumulatedResults([]);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleSkillsShSearch();
-                        if (e.key === "Escape" && skillsShInput) {
-                          e.stopPropagation();
-                          setSkillsShInput("");
-                          setSkillsShQuery("");
-                          setSkillsShOffset(0);
-                          setAccumulatedResults([]);
-                        }
-                      }}
-                      className="h-9 rounded-lg pl-9 pr-8 text-[13px]"
-                    />
-                    {skillsShInput && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSkillsShInput("");
-                          setSkillsShQuery("");
-                          setSkillsShOffset(0);
-                          setAccumulatedResults([]);
-                        }}
-                        aria-label={t("common.clear")}
-                        title={t("common.clear")}
-                        className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X aria-hidden="true" className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <Select
-                    value={filterStatus}
-                    onValueChange={(val) =>
-                      setFilterStatus(
-                        val as "all" | "installed" | "uninstalled",
-                      )
-                    }
-                  >
-                    <SelectTrigger
-                      aria-label={t("skills.filter.placeholder")}
-                      className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]"
-                    >
-                      <SelectValue
-                        placeholder={t("skills.filter.placeholder")}
-                        className="text-left"
-                      />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card text-foreground shadow-lg">
-                      <SelectItem
-                        value="all"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.all")}
-                      </SelectItem>
-                      <SelectItem
-                        value="installed"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.installed")}
-                      </SelectItem>
-                      <SelectItem
-                        value="uninstalled"
-                        className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
-                      >
-                        {t("skills.filter.uninstalled")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleSkillsShSearch}
-                    disabled={
-                      skillsShInput.trim().length < 2 || fetchingSkillsSh
-                    }
-                    className={cn(
-                      "h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors",
-                      skillsShInput.trim().length >= 2 && !fetchingSkillsSh
-                        ? "border-sky-500/35 bg-sky-500/10 text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    {fetchingSkillsSh ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Search className="h-3.5 w-3.5" />
-                    )}
-                    {t("skills.search")}
-                  </Button>
-                </>
+      <div className="flex flex-col flex-1 min-h-0 px-6 overflow-hidden bg-background/50">
+        {/* 搜索来源切换 + 搜索框（整行） */}
+        <div className="flex shrink-0 flex-col gap-2.5 pb-4 pt-4 md:flex-row md:items-center">
+          {/* 来源切换 */}
+          <div
+            className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border-default bg-muted/55 p-0.5"
+            role="group"
+          >
+            <button
+              type="button"
+              aria-pressed={effectiveSource === "repos"}
+              disabled={isBatchInstalling}
+              className={cn(
+                "h-full min-w-[60px] rounded-md px-3 text-xs transition-all",
+                effectiveSource === "repos"
+                  ? "bg-background font-semibold text-foreground shadow-sm"
+                  : "font-medium text-muted-foreground hover:text-foreground",
               )}
+              onClick={() => setSearchSource("repos")}
+            >
+              {t("skills.searchSource.repos")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveSource === "skillssh"}
+              disabled={isBatchInstalling}
+              className={cn(
+                "h-full min-w-[74px] rounded-md px-3 text-xs transition-all",
+                effectiveSource === "skillssh"
+                  ? "bg-background font-semibold text-foreground shadow-sm"
+                  : "font-medium text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setSearchSource("skillssh")}
+            >
+              skills.sh
+            </button>
+            <button
+              type="button"
+              aria-pressed={isCustom}
+              disabled={isBatchInstalling}
+              className={cn(
+                "h-full min-w-[66px] rounded-md px-3 text-xs transition-all",
+                isCustom
+                  ? "bg-background font-semibold text-foreground shadow-sm"
+                  : "font-medium text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setSearchSource("custom")}
+            >
+              Custom
+            </button>
+          </div>
+
+          {effectiveSource === "repos" ? (
+            <>
+              {/* 仓库模式搜索框 */}
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="text"
+                  placeholder={t("skills.searchPlaceholder")}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && searchQuery) {
+                      e.stopPropagation();
+                      setSearchQuery("");
+                    }
+                  }}
+                  className="h-9 rounded-lg pl-9 pr-8 text-[13px]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label={t("common.clear")}
+                    title={t("common.clear")}
+                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              {/* 安装状态筛选 */}
+              <Select
+                value={filterStatus}
+                onValueChange={(val) =>
+                  setFilterStatus(val as "all" | "installed" | "uninstalled")
+                }
+              >
+                <SelectTrigger className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]">
+                  <SelectValue
+                    placeholder={t("skills.filter.placeholder")}
+                    className="text-left"
+                  />
+                </SelectTrigger>
+                <SelectContent className="bg-card text-foreground shadow-lg">
+                  <SelectItem
+                    value="all"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.all")}
+                  </SelectItem>
+                  <SelectItem
+                    value="installed"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.installed")}
+                  </SelectItem>
+                  <SelectItem
+                    value="uninstalled"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.uninstalled")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </>
+          ) : isCustom ? (
+            <>
+              <Select
+                value={ranking}
+                onValueChange={(value) =>
+                  setRanking(value as BestSkillsRanking)
+                }
+              >
+                <SelectTrigger
+                  aria-label={t("skills.custom.ranking", "榜单")}
+                  className="h-9 w-full shrink-0 gap-2 rounded-lg bg-background px-2.5 text-[12.5px] font-medium shadow-sm md:w-auto md:min-w-[136px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BEST_SKILLS_RANKINGS.map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {t(`skills.custom.rankings.${value}`, label)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={dataDate} onValueChange={setDataDate}>
+                <SelectTrigger
+                  aria-label={t("skills.custom.date", "数据日期")}
+                  className="h-9 w-full shrink-0 gap-2 rounded-lg bg-background px-2.5 text-[12.5px] font-medium tabular-nums shadow-sm md:w-auto md:min-w-[120px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="latest">
+                    {t("skills.custom.latest", "最新")}
+                  </SelectItem>
+                  {(history.data ?? []).map((date) => (
+                    <SelectItem key={date} value={date}>
+                      {date}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="text"
+                  placeholder={t("skills.searchPlaceholder")}
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && searchQuery) {
+                      e.stopPropagation();
+                      setSearchQuery("");
+                    }
+                  }}
+                  className="h-9 rounded-lg pl-9 pr-8 text-[13px]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label={t("common.clear")}
+                    title={t("common.clear")}
+                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <Select
+                value={filterStatus}
+                onValueChange={(val) =>
+                  setFilterStatus(val as "all" | "installed" | "uninstalled")
+                }
+              >
+                <SelectTrigger
+                  aria-label={t("skills.filter.placeholder")}
+                  className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]"
+                >
+                  <SelectValue
+                    placeholder={t("skills.filter.placeholder")}
+                    className="text-left"
+                  />
+                </SelectTrigger>
+                <SelectContent className="bg-card text-foreground shadow-lg">
+                  <SelectItem
+                    value="all"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.all")}
+                  </SelectItem>
+                  <SelectItem
+                    value="installed"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.installed")}
+                  </SelectItem>
+                  <SelectItem
+                    value="uninstalled"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.uninstalled")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-9 w-9 shrink-0 rounded-lg"
+                aria-label={t("skills.custom.refresh", "刷新榜单")}
+                disabled={customRanking.isFetching || history.isFetching}
+                onClick={reloadCustom}
+              >
+                <RefreshCw
+                  className={`h-4 w-4${customRanking.isFetching ? " animate-spin" : ""}`}
+                />
+              </Button>
+            </>
+          ) : (
+            <>
+              <Select
+                value={leaderboardView}
+                onValueChange={(value) =>
+                  setLeaderboardView(value as SkillsShLeaderboardView)
+                }
+                disabled={!browsingLeaderboard}
+              >
+                <SelectTrigger
+                  aria-label={t("skills.skillssh.sortLabel")}
+                  className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[136px]"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <TrendingUp
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75"
+                    />
+                    <SelectValue />
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all-time">
+                    {t("skills.skillssh.sortAllTime")}
+                  </SelectItem>
+                  <SelectItem value="trending">
+                    {t("skills.skillssh.sortTrending")}
+                  </SelectItem>
+                  <SelectItem value="hot">
+                    {t("skills.skillssh.sortHot")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              {/* skills.sh 搜索框 */}
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="text"
+                  placeholder={t("skills.skillssh.searchPlaceholder")}
+                  value={skillsShInput}
+                  onChange={(e) => {
+                    setSkillsShInput(e.target.value);
+                    if (!e.target.value.trim()) {
+                      setSkillsShQuery("");
+                      setSkillsShOffset(0);
+                      setAccumulatedResults([]);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSkillsShSearch();
+                    if (e.key === "Escape" && skillsShInput) {
+                      e.stopPropagation();
+                      setSkillsShInput("");
+                      setSkillsShQuery("");
+                      setSkillsShOffset(0);
+                      setAccumulatedResults([]);
+                    }
+                  }}
+                  className="h-9 rounded-lg pl-9 pr-8 text-[13px]"
+                />
+                {skillsShInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkillsShInput("");
+                      setSkillsShQuery("");
+                      setSkillsShOffset(0);
+                      setAccumulatedResults([]);
+                    }}
+                    aria-label={t("common.clear")}
+                    title={t("common.clear")}
+                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <Select
+                value={filterStatus}
+                onValueChange={(val) =>
+                  setFilterStatus(val as "all" | "installed" | "uninstalled")
+                }
+              >
+                <SelectTrigger
+                  aria-label={t("skills.filter.placeholder")}
+                  className="h-9 w-full shrink-0 gap-2 rounded-lg border bg-background px-2.5 text-[12.5px] font-medium text-foreground shadow-sm md:w-auto md:min-w-[108px]"
+                >
+                  <SelectValue
+                    placeholder={t("skills.filter.placeholder")}
+                    className="text-left"
+                  />
+                </SelectTrigger>
+                <SelectContent className="bg-card text-foreground shadow-lg">
+                  <SelectItem
+                    value="all"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.all")}
+                  </SelectItem>
+                  <SelectItem
+                    value="installed"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.installed")}
+                  </SelectItem>
+                  <SelectItem
+                    value="uninstalled"
+                    className="text-left pr-3 [&[data-state=checked]>span:first-child]:hidden"
+                  >
+                    {t("skills.filter.uninstalled")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-pressed={batchMode}
-                disabled={
-                  isBatchInstalling ||
-                  (!batchMode && installableEntries.length === 0)
-                }
-                onClick={handleToggleBatchMode}
+                onClick={handleSkillsShSearch}
+                disabled={skillsShInput.trim().length < 2 || fetchingSkillsSh}
                 className={cn(
-                  "h-9 shrink-0 rounded-lg px-3 text-xs font-medium transition-colors",
-                  batchMode
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-                    : "text-foreground",
+                  "h-9 shrink-0 rounded-lg px-3.5 text-xs font-medium transition-colors",
+                  skillsShInput.trim().length >= 2 && !fetchingSkillsSh
+                    ? "border-sky-500/35 bg-sky-500/10 text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                    : "text-muted-foreground",
                 )}
               >
-                <ListChecks className="h-3.5 w-3.5" />
-                {t("skills.batchInstall.toggle")}
+                {fetchingSkillsSh ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" />
+                )}
+                {t("skills.search")}
               </Button>
-            </div>
-
-            {batchMode && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
-                <label className="inline-flex cursor-pointer select-none items-center gap-2">
-                  <Checkbox
-                    checked={
-                      allVisibleSelected
-                        ? true
-                        : someVisibleSelected
-                          ? "indeterminate"
-                          : false
-                    }
-                    disabled={
-                      isBatchInstalling || installableEntries.length === 0
-                    }
-                    onCheckedChange={() => {
-                      if (allVisibleSelected) handleDeselectAllVisible();
-                      else handleSelectAllVisible();
-                    }}
-                  />
-                  <span className="font-medium text-foreground">
-                    {t("skills.batchInstall.selectedSummary", {
-                      selected: selectedEntries.length,
-                      total: installableEntries.length,
-                    })}
-                  </span>
-                </label>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={
-                      isBatchInstalling ||
-                      allVisibleSelected ||
-                      installableEntries.length === 0
-                    }
-                    onClick={handleSelectAllVisible}
-                  >
-                    {t("skills.selectAll")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={isBatchInstalling || selectedEntries.length === 0}
-                    onClick={handleDeselectAllVisible}
-                  >
-                    {t("skills.deselectAll")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 rounded-[7px] border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
-                    disabled={isBatchInstalling || selectedEntries.length === 0}
-                    onClick={() => void handleBatchInstall()}
-                  >
-                    {isBatchInstalling ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    {isBatchInstalling
-                      ? t("skills.batchInstall.installing", {
-                          count: selectedEntries.length,
-                        })
-                      : t("skills.batchInstall.installSelected", {
-                          count: selectedEntries.length,
-                        })}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    disabled={isBatchInstalling}
-                    onClick={handleExitBatchMode}
-                  >
-                    {t("common.cancel")}
-                  </Button>
-                </div>
-              </div>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={batchMode}
+            disabled={
+              isBatchInstalling ||
+              (!batchMode && installableEntries.length === 0)
+            }
+            onClick={handleToggleBatchMode}
+            className={cn(
+              "h-9 shrink-0 rounded-lg px-3 text-xs font-medium transition-colors",
+              batchMode
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                : "text-foreground",
             )}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            {t("skills.batchInstall.toggle")}
+          </Button>
+        </div>
 
-            {effectiveSource === "repos" && searchQuery && (
-              <p className="mb-3 text-xs tabular-nums text-muted-foreground">
-                {t("skills.count", { count: filteredSkills.length })}
-              </p>
-            )}
+        <div className="flex flex-1 min-h-0 gap-4">
+          {effectiveSource === "repos" && skills.length > 0 && (
+            <RepoFilterSidebar
+              repos={repoFacets}
+              total={skillsMatchingOtherFilters.length}
+              selected={filterRepos ?? []}
+              allSelected={filterRepos === null}
+              onToggle={handleToggleRepoFilter}
+              onSelectAll={() => setFilterRepos(null)}
+              onClear={() => setFilterRepos([])}
+            />
+          )}
+          {/* 技能网格（可滚动详情区域） */}
+          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden animate-fade-in">
+            <div className="pb-4">
+              {batchMode && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
+                  <label className="inline-flex cursor-pointer select-none items-center gap-2">
+                    <Checkbox
+                      checked={
+                        allVisibleSelected
+                          ? true
+                          : someVisibleSelected
+                            ? "indeterminate"
+                            : false
+                      }
+                      disabled={
+                        isBatchInstalling || installableEntries.length === 0
+                      }
+                      onCheckedChange={() => {
+                        if (allVisibleSelected) handleDeselectAllVisible();
+                        else handleSelectAllVisible();
+                      }}
+                    />
+                    <span className="font-medium text-foreground">
+                      {t("skills.batchInstall.selectedSummary", {
+                        selected: selectedEntries.length,
+                        total: installableEntries.length,
+                      })}
+                    </span>
+                  </label>
 
-            {/* 内容区域 */}
-            {isCustom ? (
-              <>
-                {history.isError && (
-                  <div
-                    role="alert"
-                    className="mb-4 flex items-center gap-3 text-sm text-muted-foreground"
-                  >
-                    {t(
-                      "skills.custom.historyFailed",
-                      "历史日期读取失败，仍可查看最新榜单",
-                    )}
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button
+                      type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => void history.refetch()}
+                      className="h-7 px-2 text-xs"
+                      disabled={
+                        isBatchInstalling ||
+                        allVisibleSelected ||
+                        installableEntries.length === 0
+                      }
+                      onClick={handleSelectAllVisible}
                     >
-                      {t("skills.skillssh.retry")}
+                      {t("skills.selectAll")}
                     </Button>
-                  </div>
-                )}
-                {customRanking.isLoading ? (
-                  <SkillGridSkeleton />
-                ) : customRanking.isError ? (
-                  <div
-                    role="alert"
-                    className="flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
-                  >
-                    <p>{t("skills.custom.loadFailed", "榜单读取失败")}</p>
-                    <Button variant="outline" size="sm" onClick={reloadCustom}>
-                      {t("skills.skillssh.retry")}
-                    </Button>
-                  </div>
-                ) : customRanking.data === null ? (
-                  <div className="flex h-48 flex-col items-center justify-center gap-3 text-muted-foreground">
-                    <p>{t("skills.custom.missing", "该日期暂无此榜单")}</p>
                     <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      disabled={
+                        isBatchInstalling || selectedEntries.length === 0
+                      }
+                      onClick={handleDeselectAllVisible}
+                    >
+                      {t("skills.deselectAll")}
+                    </Button>
+                    <Button
+                      type="button"
                       variant="outline"
                       size="sm"
-                      onClick={
-                        dataDate === "latest"
-                          ? reloadCustom
-                          : () => setDataDate("latest")
+                      className="h-7 rounded-[7px] border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+                      disabled={
+                        isBatchInstalling || selectedEntries.length === 0
                       }
+                      onClick={() => void handleBatchInstall()}
                     >
-                      {dataDate === "latest"
-                        ? t("skills.skillssh.retry")
-                        : t("skills.custom.backToLatest", "切回最新")}
+                      {isBatchInstalling ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      {isBatchInstalling
+                        ? t("skills.batchInstall.installing", {
+                            count: selectedEntries.length,
+                          })
+                        : t("skills.batchInstall.installSelected", {
+                            count: selectedEntries.length,
+                          })}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      disabled={isBatchInstalling}
+                      onClick={handleExitBatchMode}
+                    >
+                      {t("common.cancel")}
                     </Button>
                   </div>
-                ) : filteredCustomRows.length === 0 ? (
-                  <div className="flex h-48 items-center justify-center text-muted-foreground">
-                    {searchQuery.trim() || filterStatus !== "all"
-                      ? t("skills.noResults")
-                      : t("skills.custom.empty", "此榜单暂无数据")}
+                </div>
+              )}
+
+              {effectiveSource === "repos" && searchQuery && (
+                <p className="mb-3 text-xs tabular-nums text-muted-foreground">
+                  {t("skills.count", { count: filteredSkills.length })}
+                </p>
+              )}
+
+              {/* 内容区域 */}
+              {isCustom ? (
+                <>
+                  {history.isError && (
+                    <div
+                      role="alert"
+                      className="mb-4 flex items-center gap-3 text-sm text-muted-foreground"
+                    >
+                      {t(
+                        "skills.custom.historyFailed",
+                        "历史日期读取失败，仍可查看最新榜单",
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void history.refetch()}
+                      >
+                        {t("skills.skillssh.retry")}
+                      </Button>
+                    </div>
+                  )}
+                  {customRanking.isLoading ? (
+                    <SkillGridSkeleton />
+                  ) : customRanking.isError ? (
+                    <div
+                      role="alert"
+                      className="flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+                    >
+                      <p>{t("skills.custom.loadFailed", "榜单读取失败")}</p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={reloadCustom}
+                      >
+                        {t("skills.skillssh.retry")}
+                      </Button>
+                    </div>
+                  ) : customRanking.data === null ? (
+                    <div className="flex h-48 flex-col items-center justify-center gap-3 text-muted-foreground">
+                      <p>{t("skills.custom.missing", "该日期暂无此榜单")}</p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={
+                          dataDate === "latest"
+                            ? reloadCustom
+                            : () => setDataDate("latest")
+                        }
+                      >
+                        {dataDate === "latest"
+                          ? t("skills.skillssh.retry")
+                          : t("skills.custom.backToLatest", "切回最新")}
+                      </Button>
+                    </div>
+                  ) : filteredCustomRows.length === 0 ? (
+                    <div className="flex h-48 items-center justify-center text-muted-foreground">
+                      {searchQuery.trim() || filterStatus !== "all"
+                        ? t("skills.noResults")
+                        : t("skills.custom.empty", "此榜单暂无数据")}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      {filteredCustomRows.map((row) => (
+                        <SkillCard
+                          key={row.key}
+                          skill={{
+                            ...(row.skill ?? {
+                              key: row.key,
+                              name: row.name,
+                              description: row.description,
+                              directory: "",
+                              repoOwner: "",
+                              repoName: "",
+                              repoBranch: "main",
+                              readmeUrl: row.url,
+                            }),
+                            key: row.key,
+                            installed: Boolean(
+                              row.skill && isSkillsShInstalled(row.skill),
+                            ),
+                          }}
+                          ranking={{
+                            rank: row.rank,
+                            platform: row.platform,
+                            metric: row.metric,
+                          }}
+                          viewOnly={!row.skill}
+                          selectable={batchMode}
+                          selected={selectedKeys.has(row.key)}
+                          onToggleSelect={handleToggleSelect}
+                          batchInstalling={isBatchInstalling}
+                          onInstall={handleInstall}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : effectiveSource === "repos" ? (
+                /* ===== 仓库模式 ===== */
+                loading ? (
+                  <SkillGridSkeleton />
+                ) : skills.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-64 text-center">
+                    <p className="text-lg font-medium text-foreground">
+                      {t("skills.empty")}
+                    </p>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {t("skills.emptyDescription")}
+                    </p>
+                    <Button
+                      variant="link"
+                      onClick={() => setRepoManagerOpen(true)}
+                      className="mt-3 text-sm font-normal"
+                    >
+                      {t("skills.addRepo")}
+                    </Button>
+                  </div>
+                ) : filteredSkills.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-48 text-center">
+                    <p className="text-lg font-medium text-foreground">
+                      {t("skills.noResults")}
+                    </p>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {t("skills.emptyDescription")}
+                    </p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                    {filteredCustomRows.map((row) => (
+                    {filteredSkills.map((skill) => (
                       <SkillCard
-                        key={row.key}
-                        skill={{
-                          ...(row.skill ?? {
-                            key: row.key,
-                            name: row.name,
-                            description: row.description,
-                            directory: "",
-                            repoOwner: "",
-                            repoName: "",
-                            repoBranch: "main",
-                            readmeUrl: row.url,
-                          }),
-                          key: row.key,
-                          installed: Boolean(
-                            row.skill && isSkillsShInstalled(row.skill),
-                          ),
-                        }}
-                        ranking={{
-                          rank: row.rank,
-                          platform: row.platform,
-                          metric: row.metric,
-                        }}
-                        viewOnly={!row.skill}
+                        key={skill.key}
+                        skill={skill}
                         selectable={batchMode}
-                        selected={selectedKeys.has(row.key)}
+                        selected={selectedKeys.has(skill.key)}
                         onToggleSelect={handleToggleSelect}
                         batchInstalling={isBatchInstalling}
                         onInstall={handleInstall}
                       />
                     ))}
                   </div>
-                )}
-              </>
-            ) : effectiveSource === "repos" ? (
-              /* ===== 仓库模式 ===== */
-              loading ? (
-                <SkillGridSkeleton />
-              ) : skills.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-64 text-center">
-                  <p className="text-lg font-medium text-foreground">
-                    {t("skills.empty")}
-                  </p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {t("skills.emptyDescription")}
-                  </p>
-                  <Button
-                    variant="link"
-                    onClick={() => setRepoManagerOpen(true)}
-                    className="mt-3 text-sm font-normal"
-                  >
-                    {t("skills.addRepo")}
-                  </Button>
-                </div>
-              ) : filteredSkills.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-48 text-center">
-                  <p className="text-lg font-medium text-foreground">
-                    {t("skills.noResults")}
-                  </p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {t("skills.emptyDescription")}
-                  </p>
-                </div>
+                )
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {filteredSkills.map((skill) => (
-                    <SkillCard
-                      key={skill.key}
-                      skill={skill}
-                      selectable={batchMode}
-                      selected={selectedKeys.has(skill.key)}
-                      onToggleSelect={handleToggleSelect}
-                      batchInstalling={isBatchInstalling}
-                      onInstall={handleInstall}
-                    />
-                  ))}
-                </div>
-              )
-            ) : (
-              /* ===== skills.sh 模式 ===== */
-              <>
-                {skillsShError && (
-                  <div
-                    role="alert"
-                    className="mb-4 flex items-center justify-center gap-3 text-sm text-muted-foreground"
-                  >
-                    {t(
-                      browsingLeaderboard
-                        ? "skills.skillssh.leaderboardError"
-                        : "skills.skillssh.error",
-                    )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={fetchingSkillsSh}
-                      onClick={retrySkillsSh}
+                /* ===== skills.sh 模式 ===== */
+                <>
+                  {skillsShError && (
+                    <div
+                      role="alert"
+                      className="mb-4 flex items-center justify-center gap-3 text-sm text-muted-foreground"
                     >
-                      {t("skills.skillssh.retry")}
-                    </Button>
-                  </div>
-                )}
-                {!browsingLeaderboard && (
-                  <p className="mb-4 text-xs text-muted-foreground">
-                    {t("skills.skillssh.searchSortHint")}
-                  </p>
-                )}
-                {searchingSkillsSh ? (
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>
-                        {t(
-                          browsingLeaderboard
-                            ? "skills.skillssh.leaderboardLoading"
-                            : "skills.skillssh.loading",
-                        )}
-                      </span>
-                    </div>
-                    <SkillGridSkeleton />
-                  </div>
-                ) : filteredSkillsShItems.length === 0 && !skillsShError ? (
-                  <div className="flex flex-col items-center justify-center h-48 text-center">
-                    <p className="text-lg font-medium text-foreground">
-                      {filterStatus !== "all" && skillsShItems.length > 0
-                        ? t("skills.noResults")
-                        : t(
-                            browsingLeaderboard
-                              ? "skills.skillssh.leaderboardEmpty"
-                              : "skills.skillssh.noResults",
-                            {
-                              query: skillsShQuery,
-                            },
-                          )}
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                      {filteredSkillsShItems.map((skill) => {
-                        const installed = isSkillsShInstalled(skill);
-                        return (
-                          <SkillCard
-                            key={skill.key}
-                            skill={{
-                              ...toDiscoverableSkill(skill),
-                              installed,
-                            }}
-                            installs={skill.installs}
-                            selectable={batchMode}
-                            selected={selectedKeys.has(skill.key)}
-                            onToggleSelect={handleToggleSelect}
-                            batchInstalling={isBatchInstalling}
-                            onInstall={handleInstall}
-                          />
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-                {!searchingSkillsSh && (
-                  <div className="mt-6 flex flex-col items-center gap-2">
-                    {hasMoreSkillsSh && !skillsShError && (
+                      {t(
+                        browsingLeaderboard
+                          ? "skills.skillssh.leaderboardError"
+                          : "skills.skillssh.error",
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
                         disabled={fetchingSkillsSh}
-                        onClick={() =>
-                          browsingLeaderboard
-                            ? leaderboard.fetchNextPage()
-                            : setSkillsShOffset(
-                                (prev) => prev + SKILLSSH_PAGE_SIZE,
-                              )
-                        }
+                        onClick={retrySkillsSh}
                       >
-                        {fetchingSkillsSh && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        )}
-                        {t("skills.skillssh.loadMore")}
+                        {t("skills.skillssh.retry")}
                       </Button>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {t("skills.skillssh.poweredBy")}
+                    </div>
+                  )}
+                  {!browsingLeaderboard && (
+                    <p className="mb-4 text-xs text-muted-foreground">
+                      {t("skills.skillssh.searchSortHint")}
                     </p>
-                  </div>
-                )}
-              </>
-            )}
+                  )}
+                  {searchingSkillsSh ? (
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>
+                          {t(
+                            browsingLeaderboard
+                              ? "skills.skillssh.leaderboardLoading"
+                              : "skills.skillssh.loading",
+                          )}
+                        </span>
+                      </div>
+                      <SkillGridSkeleton />
+                    </div>
+                  ) : filteredSkillsShItems.length === 0 && !skillsShError ? (
+                    <div className="flex flex-col items-center justify-center h-48 text-center">
+                      <p className="text-lg font-medium text-foreground">
+                        {filterStatus !== "all" && skillsShItems.length > 0
+                          ? t("skills.noResults")
+                          : t(
+                              browsingLeaderboard
+                                ? "skills.skillssh.leaderboardEmpty"
+                                : "skills.skillssh.noResults",
+                              {
+                                query: skillsShQuery,
+                              },
+                            )}
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                        {filteredSkillsShItems.map((skill) => {
+                          const installed = isSkillsShInstalled(skill);
+                          return (
+                            <SkillCard
+                              key={skill.key}
+                              skill={{
+                                ...toDiscoverableSkill(skill),
+                                installed,
+                              }}
+                              installs={skill.installs}
+                              selectable={batchMode}
+                              selected={selectedKeys.has(skill.key)}
+                              onToggleSelect={handleToggleSelect}
+                              batchInstalling={isBatchInstalling}
+                              onInstall={handleInstall}
+                            />
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                  {!searchingSkillsSh && (
+                    <div className="mt-6 flex flex-col items-center gap-2">
+                      {hasMoreSkillsSh && !skillsShError && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={fetchingSkillsSh}
+                          onClick={() =>
+                            browsingLeaderboard
+                              ? leaderboard.fetchNextPage()
+                              : setSkillsShOffset(
+                                  (prev) => prev + SKILLSSH_PAGE_SIZE,
+                                )
+                          }
+                        >
+                          {fetchingSkillsSh && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                          {t("skills.skillssh.loadMore")}
+                        </Button>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {t("skills.skillssh.poweredBy")}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
 
