@@ -833,4 +833,66 @@ describe("SkillsPage - skills.sh install (regression)", () => {
     expect(checkboxes[0]).not.toBeChecked();
     expect(checkboxes[1]).toBeChecked();
   });
+
+  it("shows every repo checked while all repos are selected, and unchecks one at a time", async () => {
+    discoverableSkillsMock = [
+      makeDiscoverableSkill({ key: "a", name: "Skill A" }),
+      makeDiscoverableSkill({
+        key: "b",
+        name: "Skill B",
+        repoOwner: "owner-b",
+        repoName: "repo-b",
+      }),
+      makeDiscoverableSkill({
+        key: "c",
+        name: "Skill C",
+        repoOwner: "owner-c",
+        repoName: "repo-c",
+      }),
+    ];
+    skillReposMock = [makeSkillRepo()];
+
+    render(<SkillsPage initialApp="claude" />);
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: "skills.searchSource.repos" }),
+    );
+
+    // 默认全选时，下面每一行也显示为选中，且「全选」按钮禁用
+    expect(
+      screen.getByRole("button", { name: "skills.filter.selectAll" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /owner-a\/repo-a/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: /owner-c\/repo-c/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // 取消一个仓库 = 从全选里减去它
+    await user.click(screen.getByRole("button", { name: /owner-a\/repo-a/ }));
+    expect(
+      screen.getAllByRole("button", { name: "skills.filter.selectAll" })[0],
+    ).toBeEnabled();
+    expect(screen.queryByText("Skill A")).not.toBeInTheDocument();
+    expect(screen.getByText("Skill B")).toBeInTheDocument();
+    expect(screen.getByText("Skill C")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /owner-b\/repo-b/ }));
+    expect(screen.queryByText("Skill B")).not.toBeInTheDocument();
+    expect(screen.getByText("Skill C")).toBeInTheDocument();
+
+    // 点「清空」全部取消
+    await user.click(screen.getByRole("button", { name: "common.clear" }));
+    expect(screen.queryByText("Skill C")).not.toBeInTheDocument();
+
+    // 再点「全选」恢复全选
+    await user.click(
+      screen.getAllByRole("button", { name: "skills.filter.selectAll" })[0],
+    );
+    expect(screen.getByText("Skill A")).toBeInTheDocument();
+    expect(screen.getByText("Skill B")).toBeInTheDocument();
+    expect(screen.getByText("Skill C")).toBeInTheDocument();
+  });
 });
